@@ -114,7 +114,7 @@ class AnalisisSemantico(BaseModel):
     base_gravable: float | None = None
     origen_gasto: Literal["llm", "determinista", "coincidencia"] | None = None
     origen: Literal["llm", "fallback"] = "fallback"
-    proveedor: Literal["gemini", "groq", "openai", "local"] | None = None
+    proveedor: Literal["gemini", "openrouter", "local"] | None = None
     modelo: str | None = None
     advertencias: list[str] = Field(default_factory=list)
 

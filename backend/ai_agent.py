@@ -6,15 +6,15 @@ toda la aritmética vive en :mod:`tax_engine` con ``Decimal`` y redondeo tributa
 
 Cadena de proveedores (failover en cascada):
 
-    1. Gemini (``GEMINI_API_KEY``)          — proveedor principal.
-    2. Groq LLM (``GROQ_API_KEY``)          — respaldo ante 5xx/timeout/error de Gemini.
-    3. OpenAI (``OPENAI_API_KEY``)          — respaldo opcional si está configurado.
-    4. Analizador determinista por keywords — último recurso, nunca falla.
+    1. Gemini directo (``GEMINI_API_KEY``, SDK oficial ``google-genai``) — principal.
+    2. Gemini vía OpenRouter (``OPENROUTER_API_KEY``) — respaldo con salida JSON forzada.
+    3. Analizador determinista por keywords — último recurso, nunca falla.
 
-Si Gemini devuelve un ``503 Service Unavailable`` (alta demanda global), un timeout o una
-respuesta que no cumple el esquema, la cadena continúa automáticamente con Groq. Sólo si
-todos los proveedores fallan se degrada al analizador local; con ``IA_ESTRICTA=true`` en su
-lugar se propaga un ``error_integracion_ia`` (502). El endpoint nunca tumba el cálculo.
+Si Gemini devuelve un ``503 Service Unavailable`` (alta demanda global), un timeout, una
+cuota agotada o una respuesta que no cumple el esquema, la cadena continúa automáticamente
+con Gemini a través de OpenRouter. Sólo si ambos proveedores fallan se degrada al
+analizador local; con ``IA_ESTRICTA=true`` en su lugar se propaga un
+``error_integracion_ia`` (502). El endpoint nunca tumba el cálculo.
 """
 
 from __future__ import annotations
@@ -37,8 +37,8 @@ logger = logging.getLogger(__name__)
 # 20 peticiones/día POR MODELO, así que conviene un alias con margen en vez de un
 # identificador fijo que se agota (p. ej. gemini-2.5-flash).
 MODELO_GEMINI_POR_DEFECTO = "gemini-flash-latest"
-MODELO_GROQ_LLM_POR_DEFECTO = "openai/gpt-oss-120b"
-MODELO_OPENAI_POR_DEFECTO = "gpt-4o-mini"
+MODELO_OPENROUTER_POR_DEFECTO = "google/gemini-2.5-flash"
+URL_OPENROUTER_POR_DEFECTO = "https://openrouter.ai/api/v1"
 CLAVES_CONTRATO = ("es_deducible", "tipo_concepto", "explicacion_legal")
 
 PROMPT_SISTEMA = (
@@ -173,17 +173,12 @@ def _flotante_entorno(variable: str, por_defecto: float) -> float:
 
 
 def configuracion() -> dict[str, Any]:
-    """Configuración del proveedor LLM (OpenAI) leída del entorno."""
+    """Interruptores del cerebro semántico, independientes del proveedor."""
     return {
         # Tributum corre siempre con el motor determinista local: si la variable no
         # está definida, el valor seguro es `false` (ninguna llamada externa a IA).
         "usar_llm": _bandera_entorno("USAR_LLM", False),
         "estricto": _bandera_entorno("IA_ESTRICTA", False),
-        "api_key": (os.getenv("OPENAI_API_KEY") or "").strip(),
-        "modelo": (os.getenv("OPENAI_MODEL") or MODELO_OPENAI_POR_DEFECTO).strip() or MODELO_OPENAI_POR_DEFECTO,
-        "base_url": (os.getenv("OPENAI_BASE_URL") or "").strip() or None,
-        "timeout": _flotante_entorno("OPENAI_TIMEOUT_S", 20.0),
-        "intentos": max(1, int(_flotante_entorno("OPENAI_INTENTOS", 2))),
     }
 
 
@@ -197,23 +192,23 @@ def configuracion_gemini() -> dict[str, Any]:
     }
 
 
-def configuracion_groq_llm() -> dict[str, Any]:
-    """Configuración del proveedor Groq LLM (respaldo) leída del entorno.
-
-    Reutiliza ``GROQ_API_KEY`` (la misma que usa Whisper para audio), pero con
-    variables propias para el modelo de chat (``GROQ_LLM_*``).
-    """
+def configuracion_openrouter() -> dict[str, Any]:
+    """Configuración del respaldo Gemini vía OpenRouter (API compatible con OpenAI)."""
+    base_url = (os.getenv("OPENROUTER_BASE_URL") or URL_OPENROUTER_POR_DEFECTO).strip()
     return {
-        "api_key": (os.getenv("GROQ_API_KEY") or "").strip(),
-        "modelo": (os.getenv("GROQ_LLM_MODEL") or MODELO_GROQ_LLM_POR_DEFECTO).strip() or MODELO_GROQ_LLM_POR_DEFECTO,
-        "timeout": _flotante_entorno("GROQ_LLM_TIMEOUT_S", 20.0),
-        "intentos": max(1, int(_flotante_entorno("GROQ_LLM_INTENTOS", 2))),
+        "api_key": (os.getenv("OPENROUTER_API_KEY") or "").strip(),
+        "modelo": (os.getenv("OPENROUTER_MODEL") or MODELO_OPENROUTER_POR_DEFECTO).strip()
+        or MODELO_OPENROUTER_POR_DEFECTO,
+        "base_url": (base_url or URL_OPENROUTER_POR_DEFECTO).rstrip("/"),
+        "timeout": _flotante_entorno("OPENROUTER_TIMEOUT_S", 25.0),
+        "intentos": max(1, int(_flotante_entorno("OPENROUTER_INTENTOS", 2))),
+        # OpenRouter recomienda identificar la aplicación en las cabeceras.
+        "referer": (os.getenv("OPENROUTER_HTTP_REFERER") or "https://github.com/santiyn1/tributum").strip(),
+        "titulo": (os.getenv("OPENROUTER_TITULO") or "Tributum").strip() or "Tributum",
     }
 
 
-_cliente_openai: Any = None
 _cliente_gemini: Any = None
-_cliente_groq_llm: Any = None
 
 
 def _limpiar_variables_conflictivas() -> None:
@@ -231,22 +226,11 @@ def _limpiar_variables_conflictivas() -> None:
         )
 
 
-def _obtener_cliente_openai(api_key: str, base_url: str | None, timeout: float) -> Any:
-    """Crea (una sola vez) el cliente de OpenAI de forma perezosa."""
-    global _cliente_openai
-    if _cliente_openai is None:
-        from openai import OpenAI  # import perezoso
-
-        _cliente_openai = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=1)
-        logger.info("Cliente OpenAI inicializado (base_url=%s).", base_url or "api.openai.com")
-    return _cliente_openai
-
-
 def _obtener_cliente_gemini(api_key: str, timeout: float = 30.0) -> Any:
     """Crea (una sola vez) el cliente de Google Gemini de forma perezosa.
 
     ``GEMINI_TIMEOUT_S`` se aplica en el cliente HTTP: sin este ajuste el SDK podía
-    quedarse esperando indefinidamente y el failover a Groq nunca ocurría.
+    quedarse esperando indefinidamente y el failover a OpenRouter nunca ocurría.
     """
     global _cliente_gemini
     if _cliente_gemini is None:
@@ -263,51 +247,6 @@ def _obtener_cliente_gemini(api_key: str, timeout: float = 30.0) -> Any:
             timeout,
         )
     return _cliente_gemini
-
-
-def _obtener_cliente_groq_llm(api_key: str) -> Any:
-    """Crea (una sola vez) el cliente de Groq para el LLM de respaldo."""
-    global _cliente_groq_llm
-    if _cliente_groq_llm is None:
-        from groq import Groq  # import perezoso
-
-        _cliente_groq_llm = Groq(api_key=api_key, timeout=20.0, max_retries=1)
-        logger.info("Cliente Groq LLM inicializado.")
-    return _cliente_groq_llm
-
-
-def _errores_proveedor_openai() -> tuple[type[BaseException], ...]:
-    try:
-        import openai
-    except ImportError:
-        return ()
-    nombres = ("APIConnectionError", "APITimeoutError", "RateLimitError", "AuthenticationError", "APIError")
-    return tuple(
-        excepcion
-        for nombre in nombres
-        if isinstance((excepcion := getattr(openai, nombre, None)), type)
-    )
-
-
-def _errores_proveedor_groq() -> tuple[type[BaseException], ...]:
-    try:
-        import groq
-    except ImportError:
-        return ()
-    nombres = (
-        "APIConnectionError",
-        "APITimeoutError",
-        "APIStatusError",
-        "RateLimitError",
-        "AuthenticationError",
-        "InternalServerError",
-        "APIError",
-    )
-    return tuple(
-        excepcion
-        for nombre in nombres
-        if isinstance((excepcion := getattr(groq, nombre, None)), type)
-    )
 
 
 def _errores_proveedor_gemini() -> tuple[type[BaseException], ...]:
@@ -368,20 +307,53 @@ def _prompt_usuario(mensaje: str, fragmento_legal: str) -> str:
     )
 
 
-def _llamar_openai(cliente: Any, modelo: str, mensaje: str, fragmento_legal: str, timeout: float) -> str:
-    respuesta = cliente.chat.completions.create(
-        model=modelo,
-        messages=[
-            {"role": "system", "content": PROMPT_SISTEMA},
-            {"role": "user", "content": _prompt_usuario(mensaje, fragmento_legal)},
-        ],
-        response_format={"type": "json_object"},
-        temperature=0,
-        timeout=timeout,
+def _llamar_openrouter(cliente: Any, config: dict[str, Any], mensaje: str, fragmento_legal: str) -> str:
+    """Llama a Gemini vía OpenRouter (API compatible con OpenAI) forzando JSON.
+
+    OpenRouter recibe el mismo contrato de ``chat/completions``: se envía
+    ``response_format={"type": "json_object"}`` para que el modelo devuelva sólo el
+    objeto JSON que valida :class:`IntencionUsuario`.
+    """
+    respuesta = cliente.post(
+        f"{config['base_url']}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {config['api_key']}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": config["referer"],
+            "X-Title": config["titulo"],
+        },
+        json={
+            "model": config["modelo"],
+            "messages": [
+                {"role": "system", "content": PROMPT_SISTEMA},
+                {"role": "user", "content": _prompt_usuario(mensaje, fragmento_legal)},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0,
+        },
+        timeout=config["timeout"],
     )
-    if not respuesta.choices:
-        raise ErrorIntegracionIA("El modelo devolvió una respuesta vacía.")
-    return respuesta.choices[0].message.content or ""
+    respuesta.raise_for_status()
+    try:
+        cuerpo = respuesta.json()
+    except ValueError as exc:
+        raise ErrorIntegracionIA("OpenRouter devolvió una respuesta que no es JSON.") from exc
+
+    if not isinstance(cuerpo, dict):
+        raise ErrorIntegracionIA("OpenRouter devolvió un cuerpo inesperado.")
+
+    elecciones = cuerpo.get("choices") or []
+    if not elecciones:
+        error = cuerpo.get("error")
+        detalle = error.get("message") if isinstance(error, dict) else None
+        raise ErrorIntegracionIA(
+            f"OpenRouter no devolvió elecciones{f': {detalle}' if detalle else ''}."
+        )
+    mensaje_modelo = elecciones[0].get("message") if isinstance(elecciones[0], dict) else None
+    contenido = (mensaje_modelo or {}).get("content") or ""
+    if not str(contenido).strip():
+        raise ErrorIntegracionIA("OpenRouter devolvió una respuesta vacía.")
+    return str(contenido).strip()
 
 
 def _llamar_gemini(cliente: Any, modelo: str, mensaje: str, fragmento_legal: str, timeout: float) -> str:
@@ -405,31 +377,10 @@ def _llamar_gemini(cliente: Any, modelo: str, mensaje: str, fragmento_legal: str
     return respuesta.text.strip()
 
 
-def _llamar_groq_llm(cliente: Any, modelo: str, mensaje: str, fragmento_legal: str, timeout: float) -> str:
-    """Llama a Groq LLM (API compatible con OpenAI) forzando salida JSON estricto.
-
-    Groq exige que la palabra "json" aparezca en los mensajes cuando se usa
-    ``response_format={"type": "json_object"}``; el prompt del sistema la incluye.
-    """
-    respuesta = cliente.chat.completions.create(
-        model=modelo,
-        messages=[
-            {"role": "system", "content": PROMPT_SISTEMA},
-            {"role": "user", "content": _prompt_usuario(mensaje, fragmento_legal)},
-        ],
-        response_format={"type": "json_object"},
-        temperature=0,
-        timeout=timeout,
-    )
-    if not respuesta.choices:
-        raise ErrorIntegracionIA("Groq LLM devolvió una respuesta vacía.")
-    return respuesta.choices[0].message.content or ""
-
-
 def _extraer_json(contenido: str) -> str:
     """Recorta cercas de código o texto alrededor del objeto JSON del modelo.
 
-    Gemini/Groq devuelven JSON limpio cuando se les fuerza ``json``, pero algunos
+    Gemini/OpenRouter devuelven JSON limpio cuando se les fuerza ``json``, pero algunos
     modelos lo envuelven en ```json … ``` o agregan una frase. Se extrae el primer
     objeto ``{…}`` para que el failover no dependa del formato exacto.
     """
@@ -500,11 +451,11 @@ def _resultado_fallback(mensaje: str, fragmento_legal: str, motivo: str) -> dict
 
 
 def _analizar_con_gemini(texto: str, fragmento: str, config: dict[str, Any]) -> dict[str, Any]:
-    """Intenta el análisis con Gemini.
+    """Intenta el análisis con Gemini directo (SDK oficial ``google-genai``).
 
     Si tras ``intentos`` intentos no obtiene un JSON válido (p. ej. 503 por alta
     demanda global, timeout o cuota agotada), lanza :class:`ErrorIntegracionIA`
-    para que la cadena de proveedores continúe con Groq LLM.
+    para que la cadena de proveedores continúe con Gemini vía OpenRouter.
     """
     errores_gemini = _errores_proveedor_gemini()
     ultimo_error: Exception | None = None
@@ -547,74 +498,43 @@ def _analizar_con_gemini(texto: str, fragmento: str, config: dict[str, Any]) -> 
     )
 
 
-def _analizar_con_groq_llm(texto: str, fragmento: str, config: dict[str, Any]) -> dict[str, Any]:
-    """Intenta el análisis con Groq LLM (respaldo de Gemini).
+def _analizar_con_openrouter(texto: str, fragmento: str, config: dict[str, Any]) -> dict[str, Any]:
+    """Intenta el análisis con Gemini a través de OpenRouter (respaldo del directo).
 
-    Reutiliza ``GROQ_API_KEY`` (la misma del transcriptor Whisper) con el modelo de
-    chat configurado en ``GROQ_LLM_MODEL``. Si falla, lanza
-    :class:`ErrorIntegracionIA` para continuar la cadena.
+    Envía el prompt con ``response_format={"type": "json_object"}`` y valida la
+    respuesta con el mismo esquema que Gemini directo, así que la guardia
+    :func:`_revisar_matematica` también se aplica aquí. Si falla, lanza
+    :class:`ErrorIntegracionIA` para continuar con el analizador determinista local.
     """
-    errores_groq = _errores_proveedor_groq()
+    try:
+        import httpx  # import perezoso
+    except ImportError as exc:
+        raise ErrorIntegracionIA(
+            "La librería 'httpx' no está instalada: OpenRouter no está disponible.",
+            contexto={"proveedor": "openrouter", "modelo": config["modelo"]},
+        ) from exc
+
+    if not config["api_key"].startswith("sk-or-"):
+        # No se bloquea el intento (el formato podría cambiar), pero se avisa con claridad:
+        # las claves de Google AI Studio (AQ.…) no autentican contra OpenRouter.
+        logger.warning(
+            "OPENROUTER_API_KEY no tiene el formato de OpenRouter (sk-or-v1-…): "
+            "el respaldo probablemente responderá 401 y la cadena seguirá al analizador local."
+        )
+
     ultimo_error: Exception | None = None
 
     for intento in range(1, config["intentos"] + 1):
         try:
-            cliente = _obtener_cliente_groq_llm(config["api_key"])
-            contenido = _llamar_groq_llm(cliente, config["modelo"], texto, fragmento, config["timeout"])
-            return _interpretar_contenido(contenido, "groq", config["modelo"])
-        except (json.JSONDecodeError, ValidationError) as exc:
-            ultimo_error = exc
-            logger.warning(
-                "Groq LLM devolvió JSON inválido (intento %d/%d): %s", intento, config["intentos"], exc
-            )
-        except errores_groq as exc:
-            ultimo_error = exc
-            logger.error(
-                "Falla de Groq LLM (intento %d/%d) tipo=%s: %s",
-                intento,
-                config["intentos"],
-                type(exc).__name__,
-                exc,
-            )
-        except ImportError as exc:
-            ultimo_error = exc
-            logger.error("La librería 'groq' no está instalada: %s", exc)
-            break
-        except ErrorIntegracionIA as exc:
-            ultimo_error = exc
-            logger.error("Respuesta inválida de Groq LLM: %s", exc)
-        except Exception as exc:
-            ultimo_error = exc
-            logger.warning(
-                "Error inesperado con Groq LLM (intento %d/%d): %s: %s",
-                intento,
-                config["intentos"],
-                type(exc).__name__,
-                exc,
-            )
-
-    raise ErrorIntegracionIA(
-        f"Groq LLM no respondió correctamente ({type(ultimo_error).__name__ if ultimo_error else 'sin respuesta'}).",
-        contexto={"proveedor": "groq", "modelo": config["modelo"], "intentos": config["intentos"]},
-    )
-
-
-def _analizar_con_openai(texto: str, fragmento: str, config: dict[str, Any]) -> dict[str, Any]:
-    """Intenta el análisis con OpenAI (respaldo opcional de compatibilidad)."""
-    errores_proveedor = _errores_proveedor_openai()
-    ultimo_error: Exception | None = None
-
-    for intento in range(1, config["intentos"] + 1):
-        try:
-            cliente = _obtener_cliente_openai(config["api_key"], config["base_url"], config["timeout"])
-            contenido = _llamar_openai(cliente, config["modelo"], texto, fragmento, config["timeout"])
-            return _interpretar_contenido(contenido, "openai", config["modelo"])
+            with httpx.Client(timeout=config["timeout"]) as cliente:
+                contenido = _llamar_openrouter(cliente, config, texto, fragmento)
+            return _interpretar_contenido(contenido, "openrouter", config["modelo"])
         except (json.JSONDecodeError, ValidationError) as exc:
             ultimo_error = exc
             if isinstance(exc, ValidationError):
                 campos = ", ".join(str(error.get("loc", ("?",))[0]) for error in exc.errors())
                 logger.warning(
-                    "OpenAI no devolvió el esquema esperado (intento %d/%d): %d campo(s) inválido(s) [%s].",
+                    "OpenRouter no devolvió el esquema esperado (intento %d/%d): %d campo(s) inválido(s) [%s].",
                     intento,
                     config["intentos"],
                     exc.error_count(),
@@ -622,28 +542,43 @@ def _analizar_con_openai(texto: str, fragmento: str, config: dict[str, Any]) -> 
                 )
             else:
                 logger.warning(
-                    "OpenAI devolvió JSON inválido (intento %d/%d): %s", intento, config["intentos"], exc
+                    "OpenRouter devolvió JSON inválido (intento %d/%d): %s",
+                    intento,
+                    config["intentos"],
+                    exc,
                 )
-        except errores_proveedor as exc:
+        except httpx.HTTPStatusError as exc:
             ultimo_error = exc
             logger.error(
-                "Falla de OpenAI (intento %d/%d) tipo=%s: %s",
+                "OpenRouter respondió HTTP %s (intento %d/%d): %s",
+                exc.response.status_code,
+                intento,
+                config["intentos"],
+                (exc.response.text or "")[:300],
+            )
+            if exc.response.status_code in (401, 403):
+                # Credencial inválida: reintentar no aporta nada.
+                logger.error(
+                    "OpenRouter rechazó la credencial: revisa que OPENROUTER_API_KEY sea una clave "
+                    "real de OpenRouter (sk-or-v1-…)."
+                )
+                break
+        except httpx.HTTPError as exc:
+            ultimo_error = exc
+            logger.error(
+                "Falla de red con OpenRouter (intento %d/%d) tipo=%s: %s",
                 intento,
                 config["intentos"],
                 type(exc).__name__,
                 exc,
             )
-        except ImportError as exc:
-            ultimo_error = exc
-            logger.error("La librería 'openai' no está instalada: %s", exc)
-            break
         except ErrorIntegracionIA as exc:
             ultimo_error = exc
-            logger.error("Respuesta inválida de OpenAI: %s", exc)
-        except Exception as exc:
+            logger.error("Respuesta inválida de OpenRouter: %s", exc)
+        except Exception as exc:  # red de seguridad: nunca tumba el endpoint
             ultimo_error = exc
             logger.warning(
-                "Error inesperado con OpenAI (intento %d/%d): %s: %s",
+                "Error inesperado con OpenRouter (intento %d/%d): %s: %s",
                 intento,
                 config["intentos"],
                 type(exc).__name__,
@@ -651,20 +586,19 @@ def _analizar_con_openai(texto: str, fragmento: str, config: dict[str, Any]) -> 
             )
 
     raise ErrorIntegracionIA(
-        f"OpenAI no respondió correctamente ({type(ultimo_error).__name__ if ultimo_error else 'sin respuesta'}).",
-        contexto={"proveedor": "openai", "modelo": config["modelo"], "intentos": config["intentos"]},
+        f"OpenRouter no respondió correctamente ({type(ultimo_error).__name__ if ultimo_error else 'sin respuesta'}).",
+        contexto={"proveedor": "openrouter", "modelo": config["modelo"], "intentos": config["intentos"]},
     )
 
 
 def analizar_intencion(mensaje: str, fragmento_legal: str) -> dict[str, Any]:
     """Extrae la intención tributaria del mensaje apoyándose en el fragmento legal.
 
-    Cadena de proveedores (failover):
-      A) Gemini (``GEMINI_API_KEY``) — proveedor principal.
-      B) Groq LLM (``GROQ_API_KEY``) — respaldo ante 503/500/timeout de Gemini.
-      C) OpenAI (``OPENAI_API_KEY``) — respaldo opcional de compatibilidad; sólo
-         participa si hay clave configurada.
-      D) Analizador determinista por palabras clave — último recurso.
+    Cadena de proveedores (failover estricto):
+      A) Gemini directo (``GEMINI_API_KEY`` + SDK ``google-genai``).
+      B) Gemini vía OpenRouter (``OPENROUTER_API_KEY``, JSON forzado) ante
+         timeout, 5xx, cuota agotada o respuesta inválida del intento directo.
+      C) Analizador determinista por palabras clave — último recurso.
 
     Args:
         mensaje: consulta del usuario (puede incluir datos del comprobante).
@@ -673,54 +607,49 @@ def analizar_intencion(mensaje: str, fragmento_legal: str) -> dict[str, Any]:
     Returns:
         Diccionario que siempre contiene ``es_deducible``, ``tipo_concepto`` y
         ``explicacion_legal``, más metadatos de trazabilidad (``origen``,
-        ``proveedor``, ``modelo``, ``advertencias``).
+        ``proveedor``, ``modelo``, ``advertencias``). ``proveedor`` es ``gemini``
+        (directo), ``openrouter`` (Gemini vía OpenRouter) o ``local`` (fallback).
     """
     texto = (mensaje or "").strip()
     fragmento = (fragmento_legal or "").strip()
     if not texto:
         raise SolicitudInvalidaError("No hay mensaje del usuario que analizar semánticamente.")
 
+    config_control = configuracion()
     config_gemini = configuracion_gemini()
-    config_groq = configuracion_groq_llm()
-    config_openai = configuracion()
+    config_openrouter = configuracion_openrouter()
 
     fallos: list[str] = []
 
-    if not config_openai["usar_llm"]:
+    if not config_control["usar_llm"]:
         fallos.append("USAR_LLM está desactivado")
     else:
-        # --- A) Gemini ---
+        # --- A) Gemini directo (SDK oficial google-genai) ---
         if config_gemini["api_key"]:
             try:
                 return _analizar_con_gemini(texto, fragmento, config_gemini)
             except ErrorIntegracionIA as exc:
                 fallos.append(f"Gemini: {exc.detalle}")
-                logger.warning("Gemini falló; se intenta con Groq LLM. Detalle: %s", exc.detalle)
+                logger.warning(
+                    "Gemini directo falló; se intenta Gemini vía OpenRouter. Detalle: %s", exc.detalle
+                )
         else:
             fallos.append("Gemini: sin GEMINI_API_KEY")
 
-        # --- B) Groq LLM ---
-        if config_groq["api_key"]:
+        # --- B) Gemini vía OpenRouter (misma familia, otro proveedor) ---
+        if config_openrouter["api_key"]:
             try:
-                return _analizar_con_groq_llm(texto, fragmento, config_groq)
+                return _analizar_con_openrouter(texto, fragmento, config_openrouter)
             except ErrorIntegracionIA as exc:
-                fallos.append(f"Groq: {exc.detalle}")
-                logger.warning("Groq LLM falló; se intenta con el siguiente proveedor. Detalle: %s", exc.detalle)
+                fallos.append(f"OpenRouter: {exc.detalle}")
+                logger.warning(
+                    "OpenRouter falló; se degrada al analizador local. Detalle: %s", exc.detalle
+                )
         else:
-            fallos.append("Groq: sin GROQ_API_KEY")
+            fallos.append("OpenRouter: sin OPENROUTER_API_KEY")
 
-        # --- C) OpenAI (opcional, sólo si hay clave) ---
-        if config_openai["api_key"]:
-            try:
-                return _analizar_con_openai(texto, fragmento, config_openai)
-            except ErrorIntegracionIA as exc:
-                fallos.append(f"OpenAI: {exc.detalle}")
-                logger.warning("OpenAI falló; se degrada al analizador local. Detalle: %s", exc.detalle)
-        else:
-            fallos.append("OpenAI: sin OPENAI_API_KEY")
-
-    # --- D) Fallback determinista local ---
-    if config_openai["estricto"]:
+    # --- C) Fallback determinista local ---
+    if config_control["estricto"]:
         raise ErrorIntegracionIA(
             "Ningún proveedor de lenguaje respondió correctamente y IA_ESTRICTA está activo.",
             contexto={"proveedores_intentados": fallos},

@@ -90,7 +90,7 @@ class ErrorIntegracionIA(ErrorTributum):
     titulo = "Error de integración con el modelo de lenguaje"
     detalle_por_defecto = (
         "No fue posible obtener el análisis semántico del modelo de lenguaje. "
-        "Revisa las claves GEMINI_API_KEY/GROQ_API_KEY o desactiva el modo estricto."
+        "Revisa las claves GEMINI_API_KEY/OPENROUTER_API_KEY o desactiva el modo estricto."
     )
 
 

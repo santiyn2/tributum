@@ -136,10 +136,7 @@ button { font: inherit; color: inherit; }
   place-items: center;
   width: 42px; height: 42px;
   border-radius: 12px;
-  font-size: 1.25rem;
-  color: var(--verde);
-  background: linear-gradient(135deg, #F6D88F, var(--amarillo));
-  box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.3);
+  overflow: hidden;
 }
 
 .brand__texto { min-width: 0; }
@@ -453,8 +450,7 @@ button { font: inherit; color: inherit; }
   background: rgba(255, 255, 255, 0.04);
 }
 .badge-ia[data-proveedor="gemini"] { color: var(--ok);  border-color: rgba(111, 214, 178, 0.4);  background: rgba(111, 214, 178, 0.08); }
-.badge-ia[data-proveedor="groq"]   { color: var(--warn);  border-color: rgba(245, 158, 91, 0.4);  background: rgba(245, 158, 91, 0.08); }
-.badge-ia[data-proveedor="openai"] { color: var(--violet); border-color: rgba(210, 182, 255, 0.4); background: rgba(210, 182, 255, 0.08); }
+.badge-ia[data-proveedor="openrouter"] { color: var(--violet); border-color: rgba(210, 182, 255, 0.4); background: rgba(210, 182, 255, 0.08); }
 .badge-ia[data-proveedor="local"]  { color: var(--accent);   border-color: rgba(233, 180, 76, 0.35);  background: rgba(233, 180, 76, 0.07); }
 
 /* --- Bloques A / B / radar / exportación / C --- */
@@ -1769,7 +1765,6 @@ body {
   vertical-align: -0.17em;
   flex-shrink: 0;
 }
-.brand__icon .ph { font-size: 1.35rem; vertical-align: middle; }
 .file__icon .ph { font-size: 1.2rem; vertical-align: middle; }
 .sugerencia__icono .ph { font-size: 1.15rem; vertical-align: middle; }
 .step__text .ph { color: var(--accent); margin-right: 2px; }
@@ -1794,14 +1789,19 @@ body {
   padding: 16px 20px;
 }
 
-/* Logo: el icono toma la altura del bloque título + subtítulo */
+/* Logo: icono sin cuadro de fondo, directo sobre el vidrio oscuro (misma crema que el logotipo) */
 .brand { flex: 1 1 260px; align-items: center; gap: 14px; }
 .brand__icon {
   width: 56px;
   height: 56px;
-  border-radius: 16px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
 }
-.brand__icon .ph { font-size: 1.6rem; }
+.brand__icon img { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.35)); }
+.brand__texto h1 { display: flex; align-items: center; }
+.brand__wordmark { display: block; height: 26px; width: auto; max-width: 100%; }
 .brand__texto { display: flex; flex-direction: column; justify-content: center; }
 .brand__texto h1 { font-size: 1.5rem; line-height: 1.1; }
 .brand__texto p { margin: 4px 0 0; font-size: 0.74rem; line-height: 1.35; text-wrap: initial; }
@@ -1836,7 +1836,8 @@ body {
   .badge-trm, .estado { flex: 1 1 auto; }
 }
 @media (max-width: 640px) {
-  .brand__icon { width: 48px; height: 48px; border-radius: 14px; }
+  .brand__icon { width: 46px; height: 46px; }
+  .brand__wordmark { height: 22px; }
   .brand__texto h1 { font-size: 1.3rem; }
   .topbar__controles { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .switch { grid-column: 1 / -1; }
@@ -1873,4 +1874,40 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .glass { transition-duration: 0.01ms; }
+}
+
+
+/* ==================== Marca Gemini 2.5 Flash · pitch ==================== */
+.badge-ia {
+  font-family: var(--sans);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  gap: 6px;
+  border: 1px solid rgba(255, 238, 153, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-soft);
+}
+.badge-ia .ph { font-size: 1.05em; }
+.badge-ia[data-proveedor="gemini"] {
+  color: #FFEE99;
+  border-color: rgba(255, 238, 153, 0.42);
+  background: linear-gradient(135deg, rgba(111, 214, 178, 0.14), rgba(255, 238, 153, 0.10));
+  box-shadow: 0 0 14px rgba(255, 238, 153, 0.08);
+}
+.badge-ia[data-proveedor="gemini"]::before {
+  content: "";
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #6FD6B2;
+  box-shadow: 0 0 8px rgba(111, 214, 178, 0.9);
+}
+.badge-ia[data-proveedor="gemini"] .ph { color: #FFEE99; }
+.badge-ia[data-proveedor="local"] { color: var(--text-soft); border-color: rgba(111, 214, 178, 0.3); background: rgba(111, 214, 178, 0.07); }
+
+/* Layout central único (estilo Gemini) */
+#panel_derecho, .panel__right { display: none !important; }
+.stream, #historico { max-width: 850px; margin-inline: auto; width: 100%; }
+.cas, .grafica, .block--cascada svg {
+  width: 100% !important;
+  min-width: 0 !important;
+  overflow: hidden;
 }

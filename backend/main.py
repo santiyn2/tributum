@@ -1442,7 +1442,7 @@ def _respuesta_informativa(
     """Responde consultas sin comprobante (texto o audio transcrito).
 
     Sigue el mismo espíritu que el flujo del comprobante: primero el RAG recupera el sustento,
-    luego el cerebro IA (Gemini -> Groq -> local) clasifica la consulta. Si el mensaje declara
+    luego el cerebro IA (Gemini -> OpenRouter -> local) clasifica la consulta. Si el mensaje declara
     cifras, se resuelven determinísticamente y se inyectan en ``calcular_impuesto_freelance``,
     de modo que la consulta escrita devuelva el mismo desglose exacto que una factura adjunta.
     Sin cifras verificables, ``calculo`` queda vacío y la respuesta es informativa.

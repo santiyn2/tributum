@@ -31,8 +31,8 @@ const EXTENSIONES_AUDIO = [".mp3", ".wav", ".m4a", ".ogg", ".webm", ".mp4", ".mp
 
 /* Latencia simulada del demo: el backend real responde en milisegundos, así que
  * esperamos este mínimo para que el pipeline sea visible. Ponlo en 0 para verlo al instante. */
-const LATENCIA_SIMULADA_MS = 10000;
-/* Cada etapa dura 2 s; la última se queda activa el resto hasta completar los 10 s exactos. */
+const LATENCIA_SIMULADA_MS = 7500;
+/* Cada etapa dura 2 s; la última se queda activa el resto hasta completar ~7,5 s (pitch: se lee cada fase). */
 const DURACION_ETAPA_MS = 2000;
 
 /* Acelerón de la barra de la Caja de Cristal: avanza despacio y, al acercarse al cierre
@@ -72,25 +72,24 @@ limpiarAlmacenFinanciero();
  * una nota de voz en vez de adjuntar el XML de la factura electrónica. */
 const ETAPAS = [
   { ms: 0, clave: "parseo", icono: "file-code", texto: "Parseando factura electrónica DIAN · UBL 2.1…" },
-  { ms: 2000, clave: "clasificacion", icono: "brain", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
+  { ms: 2000, clave: "clasificacion", icono: "sparkle", texto: "Interpretando con Gemini 2.5 Flash…" },
   { ms: 4000, clave: "rag", icono: "magnifying-glass", texto: "Consultando RAG Legal · Arts. 107 y 383 ET…" },
   { ms: 6000, clave: "motor", icono: "calculator", texto: "Ejecutando Motor Determinista en COP…" },
 ];
 
 const ETAPAS_AUDIO = [
   { ms: 0, clave: "transcripcion", icono: "microphone", texto: "Transcribiendo la nota de voz (Groq Whisper)…" },
-  { ms: 2000, clave: "clasificacion", icono: "brain", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
+  { ms: 2000, clave: "clasificacion", icono: "sparkle", texto: "Interpretando con Gemini 2.5 Flash…" },
   { ms: 4000, clave: "rag", icono: "magnifying-glass", texto: "Consultando RAG Legal · Arts. 107 y 383 ET…" },
   { ms: 6000, clave: "motor", icono: "calculator", texto: "Ejecutando Motor Determinista en COP…" },
 ];
 
 /* Etapas cuando la consulta va solo en texto: no hay XML que parsear ni audio que transcribir. */
 const ETAPAS_TEXTO = [
-  { ms: 0, clave: "interpretacion", icono: "pencil-simple-line", texto: "Interpretando tu consulta en lenguaje natural…" },
-  { ms: 2000, clave: "clasificacion", icono: "brain", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
-  { ms: 4000, clave: "rag", icono: "magnifying-glass", texto: "Consultando RAG Legal · Arts. 107 y 383 ET…" },
-  { ms: 6000, clave: "motor", icono: "calculator", texto: "Ejecutando Motor Determinista en COP…" },
-  { ms: 8000, clave: "calculo", icono: "calculator", texto: "Consolidando el cálculo final…" },
+  { ms: 0, clave: "clasificacion", icono: "sparkle", texto: "Interpretando con Gemini 2.5 Flash…" },
+  { ms: 2000, clave: "rag", icono: "magnifying-glass", texto: "Consultando RAG Legal · Arts. 107 y 383 ET…" },
+  { ms: 4000, clave: "motor", icono: "calculator", texto: "Ejecutando Motor Determinista en COP…" },
+  { ms: 6000, clave: "calculo", icono: "check-circle", texto: "Consolidando el cálculo final…" },
 ];
 
 /* Chips de consulta rápida. El texto usa cifras en palabras porque montos.py las extrae
@@ -114,7 +113,7 @@ const AUDIO_DEMO = {
 const ETAPAS_ESCANEO = [
   { ms: 0, clave: "ocr", icono: "camera", texto: "Extrayendo datos con Visión (OCR)…" },
   { ms: 2000, clave: "reconstruccion", icono: "receipt", texto: "Reconstruyendo el recibo como factura electrónica…" },
-  { ms: 4000, clave: "clasificacion", icono: "brain", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
+  { ms: 4000, clave: "clasificacion", icono: "sparkle", texto: "Interpretando con Gemini 2.5 Flash…" },
   { ms: 6000, clave: "calculo", icono: "calculator", texto: "Calculando base gravable e IVA…" },
 ];
 
@@ -307,22 +306,33 @@ function iconoPh(nombre) {
   return icono;
 }
 
+/** Escapa HTML y convierte **negrita** en <strong>. El texto del usuario o del XML nunca se inyecta crudo. */
+function formatearMarkdown(texto) {
+  const escapado = String(texto)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escapado.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+}
+
 function llenarTexto(nodo, texto) {
   const cadena = String(texto);
   if (!cadena.includes("{ph-")) {
-    const textoFormateado = cadena.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    nodo.innerHTML = textoFormateado;
+    nodo.innerHTML = formatearMarkdown(cadena);
     return;
   }
-  const fragmento = document.createDocumentFragment();
+  // Con iconos: cada tramo de texto se formatea y los tokens {ph-x} pasan a <i class="ph ph-x">.
+  const molde = document.createElement("template");
   let ultimo = 0;
+  let html = "";
   for (const coincidencia of cadena.matchAll(RE_TOKEN_ICONO)) {
-    if (coincidencia.index > ultimo) fragmento.append(cadena.slice(ultimo, coincidencia.index));
-    fragmento.append(iconoPh(coincidencia[1]));
+    html += formatearMarkdown(cadena.slice(ultimo, coincidencia.index));
+    html += `<i class="ph ph-${coincidencia[1]}" aria-hidden="true"></i>`;
     ultimo = coincidencia.index + coincidencia[0].length;
   }
-  if (ultimo < cadena.length) fragmento.append(cadena.slice(ultimo));
-  nodo.replaceChildren(fragmento);
+  html += formatearMarkdown(cadena.slice(ultimo));
+  molde.innerHTML = html;
+  nodo.replaceChildren(molde.content);
 }
 
 function crear(etiqueta, clase, texto) {
@@ -953,10 +963,10 @@ function chip(texto, variante) {
  * (llm | fallback). El badge lo traduce a una etiqueta legible: la fuente del
  * análisis debe verse sin abrir la consola (redundancia visible a propósito). */
 const PROVEEDORES_IA = {
-  gemini: { icono: "{ph-sparkle}", nombre: "Gemini" },
+  gemini: { icono: "{ph-sparkle}", nombre: "Gemini 2.5 Flash", fijo: true },
   groq: { icono: "{ph-lightning}", nombre: "Groq" },
   openai: { icono: "{ph-atom}", nombre: "OpenAI" },
-  local: { icono: "{ph-gear-six}", nombre: "Motor Determinista Local" },
+  local: { icono: "{ph-gear-six}", nombre: "Motor Tributum", fijo: true },
 };
 
 /** Acorta el id del modelo para que quepa en el badge ("openai/gpt-oss-120b"). */
@@ -973,7 +983,7 @@ function datosProveedor(semantico) {
   const clave = PROVEEDORES_IA[crudo] ? crudo : "local";
   const meta = PROVEEDORES_IA[clave];
   const esLocal = clave === "local";
-  const modelo = esLocal ? "" : modeloVisible(semantico && semantico.modelo);
+  const modelo = esLocal || meta.fijo ? "" : modeloVisible(semantico && semantico.modelo);
   const texto = modelo ? `${meta.icono} ${meta.nombre} · ${modelo}` : `${meta.icono} ${meta.nombre}`;
   return {
     texto,
@@ -1686,7 +1696,7 @@ async function descargarExcelRenta() {
     enlace.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
 
-    escribir(texto, "✓ Excel descargado");
+    escribir(texto, "{ph-check} Excel descargado");
     temporizadorExcel = setTimeout(() => {
       if (!boton || !boton.disabled) escribir(texto, textoOriginal);
     }, 2400);

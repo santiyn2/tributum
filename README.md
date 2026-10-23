@@ -36,7 +36,7 @@ El lanzador muestra un menú:
 
 ```text
 1) Motor determinista local (sin IA)
-2) IA (Gemini → Groq → OpenAI → local)
+2) IA (Gemini → OpenRouter → local)
 3) Salir
 ```
 
@@ -83,10 +83,12 @@ Copia `.env.example` a `.env`. **`.env` está en `.gitignore` y nunca debe subir
 |---|---|---|
 | `HOST` | `127.0.0.1` | Interfaz de escucha. |
 | `PORT` | `8000` | Puerto. |
-| `USAR_LLM` | `false` | `true` activa Gemini → Groq → OpenAI → local. |
-| `GEMINI_API_KEY` | — | Cerebro principal (opcional). |
-| `GROQ_API_KEY` | — | Whisper + fallback LLM (opcional). |
-| `OPENAI_API_KEY` | — | Respaldo opcional. |
+| `USAR_LLM` | `false` | `true` activa Gemini directo → Gemini vía OpenRouter → local. |
+| `GEMINI_API_KEY` | — | Cerebro principal: Gemini directo con `google-genai` (opcional). |
+| `GEMINI_MODEL` | `gemini-flash-latest` | Modelo de Gemini directo. |
+| `OPENROUTER_API_KEY` | — | Respaldo: Gemini vía OpenRouter (clave `sk-or-v1-…`, opcional). |
+| `OPENROUTER_MODEL` | `google/gemini-2.5-flash` | Modelo de Gemini servido por OpenRouter. |
+| `GROQ_API_KEY` | — | Sólo transcripción de voz con Whisper (opcional). |
 | `MONEDA` | `COP` | Moneda de los cálculos. |
 | `MAX_XML_MB` | `2` | Tamaño máximo del XML. |
 

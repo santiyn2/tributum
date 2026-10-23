@@ -75,8 +75,8 @@ Los siguientes requisitos funcionales detallan el comportamiento del sistema, su
 * **Entradas:** Solicitud de análisis semántico.
 * **Procesamiento:** 
   * Orquestación jerárquica en cascada: 
-    1. **Google Gemini** (Modelo principal configurado).
-    2. **Groq LLM** (`openai/gpt-oss-120b` o alternativo secundario).
+    1. **Google Gemini directo** (SDK oficial `google-genai` con `GEMINI_API_KEY`).
+    2. **Gemini vía OpenRouter** (`OPENROUTER_API_KEY`, `google/gemini-2.5-flash`, salida JSON forzada).
     3. **Analizador Determinista Local** (Fallback definitivo sin dependencia de red).
   * Manejo automático de excepciones por códigos HTTP 503, agotar cuotas (Rate Limit / 429) o tiempos de espera agotados (`timeout`).
 * **Salidas:** Respuesta semántica procesada con metadatos del proveedor y origen utilizados (`llm` o `fallback`).
@@ -134,7 +134,7 @@ Los requisitos no funcionales definen los atributos de calidad, restricciones y 
   * Diseño completamente responsivo y adaptado a dispositivos móviles y de escritorio.
 
 ### RNF-05: Seguridad y Privacidad (Privacy by Design)
-* **Especificación:** No se permite la persistencia innecesaria de datos sensibles de facturas o información financiera en bases de datos externas no cifradas. Las credenciales y claves de API (Gemini, Groq) se gestionan exclusivamente de forma segura mediante variables de entorno (`.env`).
+* **Especificación:** No se permite la persistencia innecesaria de datos sensibles de facturas o información financiera en bases de datos externas no cifradas. Las credenciales y claves de API (Gemini, OpenRouter, Groq) se gestionan exclusivamente de forma segura mediante variables de entorno (`.env`).
 
 ### RNF-06: Escalabilidad y Mantenibilidad (Country Adapter Pattern)
 * **Especificación:** Arquitectura desacoplada que separa claramente el motor de reglas en Python, las tablas de parámetros normativos (UVT, tarifas) y el corpus vectorial Markdown (`normativa.md`). Esta estructura permite escalar el sistema a otros países de Latinoamérica en el futuro modificando únicamente los adaptadores y tablas de configuración regional.
@@ -146,7 +146,7 @@ Los requisitos no funcionales definen los atributos de calidad, restricciones y 
 | Capa / Componente | Tecnologías y Librerías Principales |
 | :--- | :--- |
 | **Backend** | Python 3.13, FastAPI, Uvicorn, Pydantic, Módulo `decimal` (Python Standard Library). |
-| **Modelos de IA & Voz** | Google Gemini 2.5 Flash / Flash-Lite, Groq Whisper (`whisper-large-v3-turbo`), Groq LLM (`openai/gpt-oss-120b`). |
+| **Modelos de IA & Voz** | Google Gemini 2.5 Flash / Flash-Lite (directo y vía OpenRouter), Groq Whisper (`whisper-large-v3-turbo`). |
 | **Frontend** | HTML5, CSS3 Puro (Glassmorphism, CSS Grid, Flexbox), JavaScript nativo (ES6+, FormData, MediaRecorder API). |
 | **Infraestructura & Configuración** | Variables de entorno (`python-dotenv`), manejo de CORS flexible, contenedores livianos compatibles con despliegue en la nube. |
 

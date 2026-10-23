@@ -2,12 +2,14 @@
 # Tributum — lanzador con selección de motor y bind local.
 #
 # Uso:
-#   ./iniciar.sh                  # menú: local (sin IA) o IA
+#   ./iniciar.sh                  # menú: motor + bind
 #   ./iniciar.sh local            # motor determinista local (USAR_LLM=false)
 #   ./iniciar.sh ia               # IA con failover (USAR_LLM=true)
-#   ./iniciar.sh --libre [modo]   # no mata el servidor anterior
+#   ./iniciar.sh local wifi       # local + bind 0.0.0.0 (red)
+#   ./iniciar.sh ia localhost     # IA + bind 127.0.0.1 (solo local)
+#   ./iniciar.sh --libre [modo] [bind]  # no mata el servidor anterior
 #   PORT=8001 ./iniciar.sh local
-#   HOST=0.0.0.0 ./iniciar.sh local  # opcional: exponer en la red
+#   HOST=0.0.0.0 ./iniciar.sh local  # opcional: exponer en la red (gana sobre menú)
 #
 # Por defecto escucha sólo en localhost (127.0.0.1). No lee HOST de .env para
 # que un HOST=0.0.0.0 olvidado no exponga el servidor en la red.
@@ -60,11 +62,11 @@ tiene_clave() {
 }
 
 mostrar_claves() {
-  local gemini="no" groq="no" openai="no"
+  local gemini="no" openrouter="no" groq="no"
   if tiene_clave GEMINI_API_KEY; then gemini="sí"; fi
+  if tiene_clave OPENROUTER_API_KEY; then openrouter="sí"; fi
   if tiene_clave GROQ_API_KEY; then groq="sí"; fi
-  if tiene_clave OPENAI_API_KEY; then openai="sí"; fi
-  printf '  Claves detectadas: Gemini=%s · Groq=%s · OpenAI=%s\n' "$gemini" "$groq" "$openai"
+  printf '  Claves detectadas: Gemini=%s · OpenRouter=%s · Groq Whisper=%s\n' "$gemini" "$openrouter" "$groq"
 }
 
 elegir_modo() {
@@ -74,7 +76,7 @@ elegir_modo() {
   printf '  Tributum — Agente Tributario\n'
   printf '==============================================\n'
   printf '  1) Motor determinista local (sin IA)\n'
-  printf '  2) IA (Gemini → Groq → OpenAI → local)\n'
+  printf '  2) IA (Gemini → OpenRouter → local)\n'
   printf '  3) Salir\n'
   printf '==============================================\n'
   mostrar_claves
@@ -88,6 +90,21 @@ elegir_modo() {
   esac
 }
 
+elegir_bind() {
+  local opcion
+  printf '\n¿Dónde escuchar?\n'
+  printf '  1) Solo este equipo (localhost / 127.0.0.1)\n'
+  printf '  2) Red local / Wi-Fi (0.0.0.0 — accesible desde otros dispositivos)\n'
+  printf 'Elige [1-2]: '
+  read -r opcion || true
+  case "$opcion" in
+    1|local|localhost) HOST="127.0.0.1" ;;
+    2|wifi|red|0.0.0.0) HOST="0.0.0.0" ;;
+    *) printf 'Opción no válida: %s\n' "$opcion" >&2; exit 2 ;;
+  esac
+  export HOST
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help|ayuda)
@@ -97,24 +114,58 @@ while [[ $# -gt 0 ]]; do
     --libre|libre|sin-matar)
       MODO_LIBRE=1
       ;;
+    --host)
+      shift
+      case "${1:-}" in
+        0.0.0.0|wifi|red) HOST="0.0.0.0" ;;
+        127.0.0.1|localhost|local) HOST="127.0.0.1" ;;
+        *) printf 'Host no válido: %s\n' "${1:-}" >&2; exit 2 ;;
+      esac
+      export HOST
+      HOST_ARG=1
+      ;;
     local|sin-ia|determinista|1)
       MODO="local"
       ;;
     ia|con-ia|2)
       MODO="ia"
       ;;
+    wifi|red|0.0.0.0)
+      HOST="0.0.0.0"
+      export HOST
+      HOST_ARG=1
+      ;;
+    localhost|local-bind|127.0.0.1)
+      HOST="127.0.0.1"
+      export HOST
+      HOST_ARG=1
+      ;;
     *)
       printf 'Opción no reconocida: %s\n' "$1" >&2
-      printf 'Usa: ./iniciar.sh [local|ia] [--libre]\n' >&2
+      printf 'Usa: ./iniciar.sh [local|ia] [wifi|localhost] [--libre] [--host 0.0.0.0]\n' >&2
       exit 2
       ;;
   esac
   shift
 done
 
+# Marca para saber si entramos en modo interactivo (sin argumentos de modo).
+INTERACTIVO=0
 if [[ -z "$MODO" ]]; then
+  INTERACTIVO=1
   elegir_modo
 fi
+
+# Bind: si no vino por variable de entorno ni por argumento (--host, wifi, localhost),
+# y estamos en modo interactivo, preguntar.
+# Nota: HOST ya puede venir exportado del entorno del shell (gana sobre todo).
+if [[ "$INTERACTIVO" -eq 1 && -z "${HOST_ARG:-}" ]]; then
+  elegir_bind
+else
+  # Valor por defecto si no se especificó nada (ni env, ni arg, ni menú)
+  HOST="${HOST:-127.0.0.1}"
+fi
+export HOST
 
 if [[ "$MODO" == "ia" ]]; then
   USAR_LLM="true"
@@ -123,8 +174,8 @@ else
 fi
 export USAR_LLM
 
-if [[ "$USAR_LLM" == "true" ]] && ! tiene_clave GEMINI_API_KEY && ! tiene_clave GROQ_API_KEY && ! tiene_clave OPENAI_API_KEY; then
-  printf '\nAviso: no detecté claves de IA. El backend usará el analizador local.\n' >&2
+if [[ "$USAR_LLM" == "true" ]] && ! tiene_clave GEMINI_API_KEY && ! tiene_clave OPENROUTER_API_KEY; then
+  printf '\nAviso: no detecté claves de IA (Gemini/OpenRouter). El backend usará el analizador local.\n' >&2
 fi
 
 puerto_libre() {
