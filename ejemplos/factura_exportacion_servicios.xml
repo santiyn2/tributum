@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Factura electrónica de exportación de servicios (Colombia → EE. UU.) — Anexo técnico DIAN, UBL 2.1.
+     Caso de demo: PIXELCODE SOFTWARE S.A.S. (NIT 901234567-7) factura a SILICON VALLEY TECH
+     VENTURES LLC (ID extranjero US-987654321) por desarrollo de software backend.
+
+     Historia fiscal: base 8.000.000 COP · IVA 0% (exento, Art. 481 ET lit. c) ·
+     total 8.000.000 COP · sin retención en la fuente. Cargar con el "Modo Exportador de
+     Servicios" activo para que el motor reproduzca exactamente estos valores. -->
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+         xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+         xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:UBLVersionID>UBL 2.1</cbc:UBLVersionID>
+  <cbc:CustomizationID>10</cbc:CustomizationID>
+  <cbc:ProfileID>DIAN 2.1</cbc:ProfileID>
+  <cbc:ID>FVE-990000888</cbc:ID>
+  <cbc:UUID schemeID="10" schemeName="CUFE-SHA384">1f133864fa79fbc01f4eb10b688a74dfc5c8195c82bb5e0b99232fd5aebd56b17b441aa77110327231c9857684397821</cbc:UUID>
+  <cbc:IssueDate>2026-10-20</cbc:IssueDate>
+  <cbc:IssueTime>09:45:00-05:00</cbc:IssueTime>
+  <cbc:DueDate>2026-11-20</cbc:DueDate>
+  <cbc:InvoiceTypeCode>01</cbc:InvoiceTypeCode>
+  <cbc:Note>Exportación de servicios de software al exterior: IVA exento y sin retención en la fuente (Art. 481 ET literal c).</cbc:Note>
+  <cbc:DocumentCurrencyCode>COP</cbc:DocumentCurrencyCode>
+  <cbc:TaxCurrencyCode>COP</cbc:TaxCurrencyCode>
+  <cbc:LineCountNumeric>1</cbc:LineCountNumeric>
+
+  <!-- Proveedor del servicio: empresa colombiana, responsable de IVA. -->
+  <cac:AccountingSupplierParty>
+    <cac:Party>
+      <cac:PartyName>
+        <cbc:Name>PIXELCODE SOFTWARE S.A.S.</cbc:Name>
+      </cac:PartyName>
+      <cac:PostalAddress>
+        <cbc:StreetName>Carrera 7 # 71-21, oficina 302</cbc:StreetName>
+        <cbc:CityName>Bogotá D.C.</cbc:CityName>
+        <cbc:CountrySubentity>Cundinamarca</cbc:CountrySubentity>
+        <cbc:PostalZone>110111</cbc:PostalZone>
+        <cac:Country>
+          <cbc:IdentificationCode>CO</cbc:IdentificationCode>
+          <cbc:Name>Colombia</cbc:Name>
+        </cac:Country>
+      </cac:PostalAddress>
+      <cac:PartyTaxScheme>
+        <cbc:RegistrationName>PIXELCODE SOFTWARE S.A.S.</cbc:RegistrationName>
+        <cbc:CompanyID schemeID="31" schemeName="31" schemeAgencyId="15">9012345677</cbc:CompanyID>
+        <cac:TaxScheme>
+          <cbc:ID>01</cbc:ID>
+          <cbc:Name>IVA</cbc:Name>
+        </cac:TaxScheme>
+      </cac:PartyTaxScheme>
+      <cac:PartyLegalEntity>
+        <cbc:RegistrationName>PIXELCODE SOFTWARE S.A.S.</cbc:RegistrationName>
+        <cbc:CompanyID schemeID="31">9012345677</cbc:CompanyID>
+      </cac:PartyLegalEntity>
+    </cac:Party>
+  </cac:AccountingSupplierParty>
+
+  <!-- Adquirente en el exterior: LLC estadounidense sin identificación tributaria colombiana. -->
+  <cac:AccountingCustomerParty>
+    <cac:Party>
+      <cac:PartyName>
+        <cbc:Name>SILICON VALLEY TECH VENTURES LLC</cbc:Name>
+      </cac:PartyName>
+      <cac:PostalAddress>
+        <cbc:StreetName>201 Santa Cruz Avenue</cbc:StreetName>
+        <cbc:CityName>Menlo Park</cbc:CityName>
+        <cbc:CountrySubentity>California</cbc:CountrySubentity>
+        <cbc:PostalZone>94025</cbc:PostalZone>
+        <cac:Country>
+          <cbc:IdentificationCode>US</cbc:IdentificationCode>
+          <cbc:Name>United States</cbc:Name>
+        </cac:Country>
+      </cac:PostalAddress>
+      <cac:PartyTaxScheme>
+        <cbc:RegistrationName>SILICON VALLEY TECH VENTURES LLC</cbc:RegistrationName>
+        <cbc:CompanyID schemeID="50" schemeName="50" schemeAgencyId="15">US-987654321</cbc:CompanyID>
+        <cac:TaxScheme>
+          <cbc:ID>ZA</cbc:ID>
+          <cbc:Name>No aplica / Extranjero</cbc:Name>
+        </cac:TaxScheme>
+      </cac:PartyTaxScheme>
+      <cac:PartyLegalEntity>
+        <cbc:RegistrationName>SILICON VALLEY TECH VENTURES LLC</cbc:RegistrationName>
+        <cbc:CompanyID schemeID="50">US-987654321</cbc:CompanyID>
+      </cac:PartyLegalEntity>
+    </cac:Party>
+  </cac:AccountingCustomerParty>
+
+  <!-- Facturero: la numeración electrónica se radica ante la DIAN. -->
+  <cac:OrderReference>
+    <cbc:ID>PO-2026-SVTV-014</cbc:ID>
+    <cbc:IssueDate>2026-10-02</cbc:IssueDate>
+  </cac:OrderReference>
+
+  <!-- Pago internacional: transferencia SWIFT a 30 días. -->
+  <cac:PaymentMeans>
+    <cbc:PaymentMeansCode>10</cbc:PaymentMeansCode>
+    <cbc:PaymentDueDate>2026-11-20</cbc:PaymentDueDate>
+    <cbc:InstructionNote>Pago internacional por transferencia SWIFT en USD (TRM del día del pago).</cbc:InstructionNote>
+  </cac:PaymentMeans>
+
+  <!-- Impuestos: IVA 0% por exportación de servicios al exterior (Art. 481 ET lit. c). -->
+  <cac:TaxTotal>
+    <cbc:TaxAmount currencyID="COP">0.00</cbc:TaxAmount>
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="COP">8000000.00</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="COP">0.00</cbc:TaxAmount>
+      <cac:TaxCategory>
+        <cbc:Percent>0.00</cbc:Percent>
+        <cbc:TaxExemptionReasonCode>481-c</cbc:TaxExemptionReasonCode>
+        <cbc:TaxExemptionReason>Exportación de servicios al exterior — Art. 481 ET literal c) y DUR 1080 de 2021.</cbc:TaxExemptionReason>
+        <cac:TaxScheme>
+          <cbc:ID>01</cbc:ID>
+          <cbc:Name>IVA</cbc:Name>
+        </cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>
+  </cac:TaxTotal>
+
+  <!-- Monetario legal: sin IVA, el total es igual a la base gravable. -->
+  <cac:LegalMonetaryTotal>
+    <cbc:LineExtensionAmount currencyID="COP">8000000.00</cbc:LineExtensionAmount>
+    <cbc:TaxExclusiveAmount currencyID="COP">8000000.00</cbc:TaxExclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="COP">8000000.00</cbc:TaxInclusiveAmount>
+    <cbc:PayableAmount currencyID="COP">8000000.00</cbc:PayableAmount>
+  </cac:LegalMonetaryTotal>
+
+  <cac:InvoiceLine>
+    <cbc:ID>1</cbc:ID>
+    <cbc:InvoicedQuantity unitCode="94">1.00</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="COP">8000000.00</cbc:LineExtensionAmount>
+    <cac:Item>
+      <cbc:Description>Exportación de servicios de desarrollo de software backend y arquitectura AI (Art. 481 ET)</cbc:Description>
+      <cac:ClassifiedTaxCategory>
+        <cbc:ID>01</cbc:ID>
+        <cbc:Percent>0.00</cbc:Percent>
+        <cac:TaxScheme>
+          <cbc:ID>01</cbc:ID>
+          <cbc:Name>IVA</cbc:Name>
+        </cac:TaxScheme>
+      </cac:ClassifiedTaxCategory>
+    </cac:Item>
+    <cac:Price>
+      <cbc:PriceAmount currencyID="COP">8000000.00</cbc:PriceAmount>
+      <cbc:BaseQuantity unitCode="94">1.00</cbc:BaseQuantity>
+    </cac:Price>
+  </cac:InvoiceLine>
+</Invoice>

@@ -1,0 +1,31 @@
+# --- Secretos y entorno local ---
+# Nunca subas .env: contiene claves reales. Usa .env.example como plantilla.
+.env
+.env.*
+!.env.example
+
+# --- Entornos virtuales ---
+venv/
+.venv/
+venv_roto_*/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Logs y temporales ---
+*.log
+*.tmp
+*.swp
+
+# --- Sistema operativo / editores ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

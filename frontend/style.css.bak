@@ -1,0 +1,478 @@
+/* ==========================================================================
+   Tributum · Agente Tributario Chat · Dark Blue Theme Full Restoration
+   ========================================================================== */
+
+/* --- Root Variables (Tributum Dark Blue Theme) --- */
+:root {
+  --bg: #0B101B;
+  --surface: #141B27;
+  --surface-hover: rgba(0, 229, 255, 0.08);
+  --line: rgba(0, 229, 255, 0.15);
+  --line-strong: rgba(0, 229, 255, 0.25);
+  --text: #E8F4FD;
+  --muted: rgba(232, 244, 253, 0.5);
+  --legal: #00E5FF;
+  --math: #00FFC8;
+  --warn: #FFAA00;
+  --cian: #00E5FF;
+  --esmeralda: #00FFC8;
+  --radius: 16px;
+  --radius-sm: 12px;
+  --mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+}
+
+/* --- Global Box-sizing --- */
+* { box-sizing: border-box; }
+
+/* --- Body y Pantalla Completa --- */
+body {
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-feature-settings: "tnum";
+  background: #0B101B;
+  color: #E8F4FD;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+}
+
+/* --- Orb backgrounds --- */
+.orb {
+  position: fixed;
+  border-radius: 50%;
+  filter: blur(80px);
+  z-index: -1;
+}
+.orb--cian {
+  width: 300px;
+  height: 300px;
+  top: -100px;
+  left: -50px;
+  background: rgba(0, 229, 255, 0.15);
+}
+.orb--esmeralda {
+  width: 250px;
+  height: 250px;
+  bottom: -50px;
+  right: -50px;
+  background: rgba(0, 255, 200, 0.12);
+}
+
+/* --- Contenedor Principal Central --- */
+.panel {
+  max-width: 850px;
+  margin: 0 auto;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* --- Área de Historial de Mensajes --- */
+#historico {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 20px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+#historico::-webkit-scrollbar {
+  width: 4px;
+}
+#historico::-webkit-scrollbar-track {
+  background: transparent;
+}
+#historico::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 2px;
+}
+
+/* --- Burbujas de Chat --- */
+.bubble {
+  max-width: 80%;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  word-wrap: break-word;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+  position: relative;
+}
+.bubble--bot { margin-left: auto; align-self: flex-start; }
+.bubble--top { margin-right: auto; align-self: flex-end; }
+
+/* Label de archivo dentro de la burbuja */
+.bubble .file__icon {
+  color: var(--cian);
+  font-size: 1.2rem;
+}
+
+/* --- Panel Derecha Telemetría (oculto por defecto) --- */
+.panel__right {
+  order: 2;
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 850px;
+  padding: 16px;
+  background: rgba(11, 16, 27, 0.8);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 229, 255, 0.12);
+  border-radius: var(--radius);
+  font-size: 0.85rem;
+  display: none;
+}
+.panel__right-section {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.panel__right-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.panel__right-value {
+  color: var(--legal);
+  font-family: var(--mono);
+  font-size: 1.1rem;
+}
+
+/* Mostrar panel derecho cuando hay cálculo */
+.panel__right.calculado { display: flex; }
+
+/* --- Caja de Cristal: Pipeline Visual --- */
+.caja-de-cristal {
+  background: rgba(11, 16, 27, 0.8);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 12px 0;
+}
+.cristal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.cristal-icono {
+  width: 20px;
+  height: 20px;
+  color: var(--cian);
+}
+.cristal-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+.cristal-step:last-child { border-bottom: none; }
+.cristal-step.activo { color: var(--cian); }
+.cristal-step.completado { color: var(--esmeralda); }
+.cristal-step.error { color: #FF4D4D; }
+.cristal-barra-progreso {
+  width: 100%;
+  height: 6px;
+  background: rgba(0, 229, 255, 0.15);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.cristal-barra-progreso .relleno {
+  height: 100%;
+  background: var(--cian);
+  width: 0%;
+  transition: width 0.3s ease;
+}
+
+/* --- Respuesta Detallada del Agente --- */
+.respuesta-agente {
+  background: rgba(11, 16, 27, 0.8);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 12px 0;
+}
+.respuesta-agente .emisor {
+  color: var(--cian);
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  margin-bottom: 8px;
+}
+.respuesta-agente .concepto {
+  color: var(--text);
+  margin-bottom: 8px;
+}
+.respuesta-agente .validado {
+  color: var(--esmeralda);
+  font-weight: 500;
+  margin-top: 8px;
+}
+
+/* --- Tarjetas de Resultados Deterministas (tax_engine.py) --- */
+.tarjetas-resultado {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 12px 0;
+}
+.tarjeta {
+  background: rgba(11, 16, 27, 0.8);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 229, 255, 0.12);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+.tarjeta .etiqueta {
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 4px;
+}
+.tarjeta .valor {
+  color: var(--math);
+  font-family: var(--mono);
+  font-size: 1.2rem;
+  display: block;
+  margin-top: 4px;
+}
+.tarjeta .unidad {
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-top: 2px;
+}
+
+/* --- Radar de Auditoría DIAN (Art. 647 ET) --- */
+.radar-container {
+  background: rgba(11, 16, 27, 0.8);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 12px 0;
+}
+.radar-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.radio-badge {
+  padding: 4px 8px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+.radio-badge.bajo {
+  background: rgba(0, 255, 200, 0.15);
+  color: var(--esmeralda);
+}
+.radio-badge.alto {
+  background: rgba(255, 77, 77, 0.15);
+  color: #FF4D4D;
+}
+.radar-texto {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.radar-barra {
+  width: 100%;
+  height: 8px;
+  background: rgba(0, 229, 255, 0.15);
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 8px 0;
+}
+.radar-barra .relleno {
+  height: 100%;
+  background: var(--cian);
+  width: 0%;
+  transition: width 0.3s ease;
+}
+.radar-barra .relleno.alto { background: #FF4D4D; }
+.radar-barra .relleno.bajo { background: var(--esmeralda); }
+
+/* --- Alertas del Comprobante --- */
+.alertas-panel {
+  background: rgba(11, 16, 27, 0.8);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin: 8px 0;
+}
+.alertas-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.alertas-titulo {
+  color: var(--text);
+  font-size: 0.85rem;
+}
+.alertas-codigo {
+  color: var(--warn);
+  font-size: 0.75rem;
+  font-family: var(--mono);
+}
+.alerta-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  font-size: 0.85rem;
+}
+.alerta-item .check {
+  color: var(--esmeralda);
+  font-size: 0.9rem;
+}
+
+/* --- Barra de Entrada (INPUT) --- */
+.composer__shell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 850px;
+  margin: 8px auto 0;
+  padding: 12px 16px;
+  border-radius: 30px;
+  background: rgba(11, 16, 27, 0.8);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 229, 255, 0.12);
+  box-sizing: border-box;
+}
+.composer__actions--left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  order: 0;
+}
+.composer__actions--right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  order: 2;
+}
+.file {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(11, 16, 27, 0.8);
+  border: 1px solid rgba(0, 229, 255, 0.15);
+  color: #E8F4FD;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.file:hover {
+  background: rgba(0, 229, 255, 0.18);
+  color: #E8F4FD;
+}
+.file--adjunto { width: 38px; height: 38px; }
+.file--escanear { width: 38px; height: 38px; }
+.file--grabar { width: 38px; height: 38px; }
+.file__icon {
+  font-size: 1.2rem;
+  line-height: 1;
+  color: currentColor;
+}
+.composer__input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: #E8F4FD;
+  outline: none;
+  font-size: 0.95rem;
+  font-family: inherit;
+  min-height: 40px;
+  width: 0;
+  ::placeholder { color: var(--muted); }
+}
+.composer__send {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--cian);
+  color: #0B101B;
+  border: none;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease;
+  box-shadow: 0 4px 16px rgba(0, 229, 255, 0.3);
+}
+.composer__send:hover:not(:disabled) {
+  filter: brightness(1.15);
+  transform: scale(1.04);
+}
+.composer__send:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.composer__send--analizando .composer__send-icon {
+  color: #0B101B;
+}
+.composer__send-icon {
+  color: #0B101B;
+  font-size: 1.2rem;
+  line-height: 1;
+  transition: color 0.15s ease;
+}
+.composer__cancel {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #FF4D4D;
+  color: #fff;
+  border: none;
+  flex-shrink: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  opacity: 0;
+}
+.composer__cancel--active { opacity: 1; display: flex; }
+.composer__cancel:hover {
+  background: #FF6B6B;
+  transform: scale(1.04);
+}
+
+/* Pista técnica inferior */
+.hint {
+  max-width: 850px;
+  margin: 10px auto 0;
+  padding: 0 16px;
+  font-size: 0.72rem;
+  color: rgba(232, 244, 253, 0.4);
+  text-align: center;
+}
+
+/* --- RESPONSIVE --- */
+@media (max-width: 640px) {
+  .panel { padding: 10px; }
+  .composer__shell { padding: 8px 10px; gap: 8px; }
+  .composer__input { font-size: 12px; min-height: 36px; }
+  .composer__send { width: 36px; height: 36px; }
+  .file { width: 32px; height: 32px; }
+  .hint { font-size: 0.65rem; margin-top: 6px; }
+}

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Variante de proveedor: etiquetas con mayúsculas distintas, una sin cerrar,
+     un ampersand sin escapar y el prefijo cbc sin declarar. El parser tolerante
+     debe repararla y extraer los mismos valores de factura_spa.xml. -->
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+         xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
+  <cbc:UBLVersionID>UBL 2.1</cbc:UBLVersionID>
+  <cbc:ID>SPA-0002</CBC:id>
+  <cbc:IssueDate>2026-03-13</cbc:IssueDate>
+  <cbc:UUID>af72a337905c5416d3df042a0d3b56521e06891fd840e6b5bf010fde0acc95c043d8b45a305b1fc6a6efc313a9d56269</cbc:UUID>
+  <cbc:DocumentCurrencyCode>COP</cbc:DocumentCurrencyCode>
+
+  <cac:AccountingSupplierParty>
+    <cac:Party>
+      <cac:PartyTaxScheme>
+        <cbc:CompanyID>9014552212</cbc:CompanyID>
+      </cac:PartyTaxScheme>
+      <cac:PartyLegalEntity>
+        <cbc:RegistrationName>SPA AROMA VITAL SAS</cbc:RegistrationName>
+      </cac:PartyLegalEntity>
+    </cac:Party>
+  </cac:AccountingSupplierParty>
+
+  <cac:InvoiceLine>
+    <cbc:ID>1</cbc:ID>
+    <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="COP">1200000.00</cbc:LineExtensionAmount>
+    <cac:Item>
+      <cbc:Description>Spa & Wellness: masaje relajante y descanso personal</cbc:Description>
+    </cac:Item>
+
+  <cac:TaxTotal>
+    <cbc:TaxAmount currencyID="COP">228000.00</cbc:TaxAmount>
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="COP">1200000.00</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="COP">228000.00</cbc:TaxAmount>
+      <cac:TaxCategory>
+        <cac:TaxScheme>
+          <cbc:ID>01</cbc:ID>
+          <cbc:Name>IVA</cbc:Name>
+        </cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>
+  </cac:TaxTotal>
+
+  <cac:LegalMonetaryTotal>
+    <cbc:LineExtensionAmount currencyID="COP">1200000.00</cbc:LineExtensionAmount>
+    <cbc:TaxExclusiveAmount currencyID="COP">1200000.00</cbc:TaxExclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="COP">1428000.00</cbc:TaxInclusiveAmount>
+    <cbc:PayableAmount currencyID="COP">1428000.00</cbc:PayableAmount>
+  </cac:LegalMonetaryTotal>
+</cbc:ID>
+</Invoice>
+</Extra>

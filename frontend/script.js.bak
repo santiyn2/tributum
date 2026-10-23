@@ -1,0 +1,1963 @@
+"use strict";
+
+/* ==========================================================================
+ * Agente Tributario · frontend del demo
+ * - Envío por FormData (factura XML o nota de voz + mensaje) al backend FastAPI.
+ * - Grabación de voz con MediaRecorder → Blob → se adjunta en el campo "archivo".
+ * - "Caja de cristal": pipeline de etapas visible mientras responde el servidor.
+ * - Respuesta en tres bloques: A) Análisis legal · B) Matemática · C) Alertas.
+ * ========================================================================== */
+
+const API_URL = "/api/consultar_agente";
+const SALUD_URL = "/api/salud";
+const MAX_XML_BYTES = 2 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const DURACION_MAX_GRABACION_MS = 60000;
+const PISTA_POR_DEFECTO =
+  "Límite 2 MB (XML) · 25 MB (audio) · se envía como multipart/form-data al endpoint /api/consultar_agente";
+
+/* Formatos que puede producir MediaRecorder y que el backend acepta (Groq Whisper).
+ * Se elige el primero soportado por el navegador; la extensión acompaña al MIME porque
+ * Groq detecta el formato por el sufijo del nombre de archivo. */
+const FORMATOS_GRABACION = [
+  { mime: "audio/ogg;codecs=opus", extension: "ogg" },
+  { mime: "audio/webm;codecs=opus", extension: "webm" },
+  { mime: "audio/webm", extension: "webm" },
+  { mime: "audio/mp4", extension: "m4a" },
+  { mime: "audio/wav", extension: "wav" },
+];
+
+const EXTENSIONES_AUDIO = [".mp3", ".wav", ".m4a", ".ogg", ".webm", ".mp4", ".mpeg", ".mpga", ".opus", ".flac"];
+
+/* Latencia simulada del demo: el backend real responde en milisegundos, así que
+ * esperamos este mínimo para que el pipeline sea visible. Ponlo en 0 para verlo al instante. */
+const LATENCIA_SIMULADA_MS = 4200;
+
+/* Etapas del pipeline visible ("caja de cristal"). La primera cambia si el usuario dicta
+ * una nota de voz en vez de adjuntar el XML de la factura electrónica. */
+const ETAPAS = [
+  { ms: 0, icono: "🟢", texto: "Parseando factura electrónica DIAN · UBL 2.1…" },
+  { ms: 1500, icono: "🧠", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
+  { ms: 3000, icono: "🔍", texto: "Consultando RAG Legal · Arts. 107 y 383 ET…" },
+  { ms: 4000, icono: "🧮", texto: "Ejecutando Motor Determinista en COP…" },
+];
+
+const ETAPAS_AUDIO = [
+  { ms: 0, icono: "🎙️", texto: "Transcribiendo la nota de voz (Groq Whisper)…" },
+  { ms: 1500, icono: "🧠", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
+  { ms: 3000, icono: "🔍", texto: "Consultando RAG Legal · Arts. 107 y 383 ET…" },
+  { ms: 4000, icono: "🧮", texto: "Ejecutando Motor Determinista en COP…" },
+];
+
+/* Etapas cuando la consulta va solo en texto: no hay XML que parsear ni audio que transcribir. */
+const ETAPAS_TEXTO = [
+  { ms: 0, icono: "✍️", texto: "Interpretando tu consulta en lenguaje natural…" },
+  { ms: 1500, icono: "🧠", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
+  { ms: 3000, icono: "🔍", texto: "Consultando RAG Legal · Arts. 107 y 383 ET…" },
+  { ms: 4000, icono: "🧮", texto: "Ejecutando Motor Determinista en COP…" },
+];
+
+/* Chips de consulta rápida. El texto usa cifras en palabras porque montos.py las extrae
+ * sin ambigüedad; el XML sale de /static y el audio de /static si el ponente dejó uno. */
+const CONSULTA_RAPIDA_TEXTO =
+  "Facturé 8 millones de pesos por desarrollo de software y compré equipos de cómputo por 2 millones";
+const TRANSCRIPCION_DEMO =
+  "Facturé 8 millones de pesos por servicios de desarrollo de software y compré equipos por 2 millones";
+const XML_DEMO = {
+  ruta: "/static/ejemplo_factura_ubl.xml",
+  nombre: "factura_ubl_dian.xml",
+  tipo: "application/xml",
+};
+const AUDIO_DEMO = {
+  ruta: "/static/nota_de_voz_demo.mp3",
+  nombre: "nota_de_voz_demo.mp3",
+  tipo: "audio/mpeg",
+};
+
+/* Etapas del escáner de recibos físicos (visión simulada en el cliente). */
+const ETAPAS_ESCANEO = [
+  { ms: 0, icono: "📷", texto: "Extrayendo datos con Visión (OCR)…" },
+  { ms: 1300, icono: "🧾", texto: "Reconstruyendo el recibo como factura electrónica…" },
+  { ms: 2400, icono: "🧠", texto: "Clasificando la consulta con IA (Estatuto Tributario)…" },
+  { ms: 3300, icono: "🧮", texto: "Calculando base gravable e IVA…" },
+];
+
+/* -------------------------------------------------------------------------- */
+/* Visión simulada: recibos que el escáner puede "leer". NO hay OCR real en el */
+/* backend: el cliente reconstruye el recibo como XML UBL 2.1 y lo envía para  */
+/* que el motor determinista calcule de verdad. Elige por nombre de archivo    */
+/* (p. ej. "monitor.jpg", "viaje.png") o rota entre los tecnológicos.          */
+/* -------------------------------------------------------------------------- */
+const CATALOGO_ESCANEO = [
+  {
+    claves: ["monitor", "ultrawide", "pantalla", "display", "equipos", "hardware", "setup"],
+    emisor: "TECNOSTORE COLOMBIA SAS",
+    nit: "9001234568",
+    concepto: "Monitor ultrawide 34 pulgadas y teclado mecánico para desarrollo de software",
+    base: 2000000,
+    iva: 380000,
+    fecha: "2026-03-08",
+    numero: "SETP-8800421",
+    cufe: "af72a337905c5416d3df042a0d3b56521e06891fd840e6b5bf010fde0acc95c043d8b45a305b1fc6a6efc313a9d56269",
+  },
+  {
+    claves: ["hosting", "servidor", "cloud", "nube", "internet", "dominio", "saas"],
+    emisor: "CLOUD ANDINA SOLUTIONS SAS",
+    nit: "9009876547",
+    concepto: "Servicios de cómputo en la nube y hosting para el despliegue del aplicativo",
+    base: 560000,
+    iva: 106400,
+    fecha: "2026-03-05",
+    numero: "SETP-9912087",
+    cufe: "af72a337905c5416d3df042a0d3b56521e06891fd840e6b5bf010fde0acc95c043d8b45a305b1fc6a6efc313a9d56269",
+  },
+  {
+    claves: ["viaje", "vuelo", "hotel", "turismo", "vacacion", "playa", "cartagena", "personal"],
+    emisor: "AGENCIA DE VIAJES CARIBE LTDA",
+    nit: "9014552212",
+    concepto: "Paquete turístico familiar a Cartagena: gasto personal no deducible",
+    base: 2450000,
+    iva: 465500,
+    fecha: "2026-03-09",
+    numero: "SETP-7700311",
+    cufe: "af72a337905c5416d3df042a0d3b56521e06891fd840e6b5bf010fde0acc95c043d8b45a305b1fc6a6efc313a9d56269",
+  },
+];
+
+/* Palabras del mensaje que encienden el radar de auditoría (gastos personales). */
+const PALABRAS_RIESGO = [
+  "viaje",
+  "turismo",
+  "turístico",
+  "turistica",
+  "vacacion",
+  "hotel",
+  "playa",
+  "personal",
+  "no deducible",
+  "sin factura",
+  "ropa",
+  "restaurante",
+  "supermercado",
+  "gimnasio",
+  "cine",
+  "regalo",
+  "mascota",
+  "licor",
+];
+
+/* TRM de referencia para el Modo Exportador (COP por 1 USD). Cámbiala el día de la demo. */
+const TRM_COP_USD = 4050;
+
+const MAX_IMAGEN_BYTES = 8 * 1024 * 1024;
+const EXTENSIONES_IMAGEN = [".jpg", ".jpeg", ".png"];
+
+const NIVELES_RIESGO = { verde: 0, ambar: 1, rojo: 2 };
+
+const MONEDA_POR_DEFECTO = "COP";
+const ETIQUETAS_CONCEPTO = {
+  honorarios: "Honorarios / servicios profesionales",
+  servicios_tecnicos: "Servicios técnicos, prediales o mixtos",
+};
+const ETIQUETAS_FORMATO = {
+  UBL_DIAN: "🇨🇴 UBL 2.1 · DIAN",
+  GENERICO: "XML genérico",
+};
+
+/* El peso colombiano no usa centavos; otras divisas sí. */
+const formatoCop = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
+const formatoDecimalMoneda = new Intl.NumberFormat("es-CO", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const formatoDecimal = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 });
+
+/* ============================== Ayudas de DOM ============================== */
+
+const $ = (id) => document.getElementById(id);
+
+/** Devuelve el primer id que exista en el DOM.
+ *  El rediseño renombra ids con frecuencia (p. ej. `sugerencias` → `sugerencias-inicio`):
+ *  localizarlos por lista evita que una feature quede muerta por un renombrado. */
+function porIds(...ids) {
+  for (const id of ids) {
+    const nodo = document.getElementById(id);
+    if (nodo) return nodo;
+  }
+  return null;
+}
+
+function crear(etiqueta, clase, texto) {
+  const nodo = document.createElement(etiqueta);
+  if (clase) nodo.className = clase;
+  if (texto !== undefined && texto !== null && texto !== "") nodo.textContent = texto;
+  return nodo;
+}
+
+/* Escrituras tolerantes a nodos ausentes: el rediseño puede renombrar o eliminar un id y
+ * el pipeline tributario NO debe caerse por un elemento visual que falte (ver auditoría
+ * de ids en AGENTS.md). Nunca escribir en un nodo sin comprobarlo antes. */
+function escribir(nodo, texto) {
+  if (nodo) nodo.textContent = texto;
+}
+
+function alternarClase(nodo, nombre, activo) {
+  if (nodo) nodo.classList.toggle(nombre, activo);
+}
+
+function esperar(ms) {
+  return new Promise((resolver) => setTimeout(resolver, ms));
+}
+
+function dinero(valor, moneda) {
+  if (typeof valor !== "number" || Number.isNaN(valor)) return "n/d";
+  const divisa = moneda || MONEDA_POR_DEFECTO;
+  const numero = divisa === "COP" ? formatoCop.format(valor) : formatoDecimalMoneda.format(valor);
+  return `${divisa} ${numero}`;
+}
+
+function etiquetaFormato(formato) {
+  return ETIQUETAS_FORMATO[formato] || formato || "n/d";
+}
+
+/** Fases del pipeline según lo que el usuario adjuntó (XML, nota de voz o recibo). */
+function etapasPara(archivo) {
+  if (!archivo) return ETAPAS_TEXTO;
+  if (esAudio(archivo.name)) return ETAPAS_AUDIO;
+  if (esImagen(archivo.name)) return ETAPAS_ESCANEO;
+  return ETAPAS;
+}
+
+function porcentaje(valor) {
+  if (typeof valor !== "number" || Number.isNaN(valor)) return "n/d";
+  return `${formatoDecimal.format(valor)}%`;
+}
+
+function bytesLegibles(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function recortar(texto, limite) {
+  if (typeof texto !== "string") return "";
+  return texto.length > limite ? `${texto.slice(0, limite - 1)}…` : texto;
+}
+
+/* ================================ Estado UI =============================== */
+
+const historico = $("historico");
+const formulario = $("formulario");
+const inputArchivo = $("archivo");
+const labelArchivo = $("archivo_label");
+const textoArchivo = $("archivo_texto");
+const inputMensaje = $("mensaje");
+const botonEnviar = $("enviar");
+const botonLimpiar = $("limpiar");
+const pista = $("pista");
+const botonGrabar = $("grabar");
+const iconoGrabar = $("grabar_icono");
+const textoGrabar = $("grabar_texto");
+// Segundo micrófono del composer (junto a Enviar): el rediseño tiene los dos botones.
+const botonGrabarEnviar = $("grabar_send");
+const iconoGrabarEnviar = $("grabar_send_icono");
+const textoGrabarEnviar = $("grabar_send_texto");
+const inputEscaneo = $("escaneo");
+const labelEscaneo = $("escanear_label");
+const textoEscaneo = $("escanear_texto");
+/* El switch de exportación se llamó `boton_exportador` y luego `modo_exportador`; se
+ * localiza por lista para que un renombrado no tumbe el script al cargar (ReferenceError
+ * silencioso que dejaba sin listeners a todo lo declarado más abajo). */
+const botonExportador = porIds("modo_exportador", "boton_exportador", "exportador");
+const modoExportador = botonExportador; /* alias histórico */
+const badgeTrm = porIds("trm_badge", "trm");
+/* Los chips de consulta rápida se localizan por id y, si el rediseño los renombra,
+ * por su clase: el contenedor llegó a llamarse `sugerencias-inicio`. */
+const sugerencias = porIds("sugerencias-inicio", "sugerencias") || document.querySelector(".sugerencias");
+
+/* Adjunto único (XML o nota de voz). El backend recibe un solo campo "archivo". */
+let adjunto = null;
+let enviando = false;
+let etapasForzadas = null; /* etapas que elige un chip de consulta rápida (audio simulado) */
+  /* Controlador de aborto para cancelar la petición en curso. */
+  let controladorAbort = null;
+let exportacion = false;
+
+/* Escáner de recibos físicos: estado y último recibo "leído" por la visión simulada. */
+let escaneando = false;
+let reciboEscaneado = null;
+let urlMiniatura = null;
+let textoUltimaConsulta = "";
+let indiceEscaneo = 0;
+
+/* Estado de la grabación con MediaRecorder. */
+let grabadora = null;
+let flujoAudio = null;
+let trozosAudio = [];
+let temporizadorGrabacion = null;
+let inicioGrabacion = 0;
+let grabando = false;
+let solicitandoMicrofono = false;
+
+/* ============================ Burbujas del chat =========================== */
+
+function desplazar() {
+  if (historico) historico.scrollTop = historico.scrollHeight;
+}
+
+function burbujaUsuario(mensaje, archivo) {
+  const burbuja = crear("article", "bubble bubble--user");
+  const voz = archivo ? esAudio(archivo.name) : false;
+  const porDefecto = voz ? "Transcribe y analiza esta nota de voz." : "Analiza esta factura electrónica de la DIAN.";
+  burbuja.appendChild(crear("p", null, mensaje || porDefecto));
+  if (archivo) {
+    burbuja.appendChild(crear("span", "bubble__attach", `${voz ? "🎙️" : "📎"} ${archivo.name}`));
+  }
+  if (historico) historico.appendChild(burbuja);
+  desplazar();
+}
+
+function burbujaBot(nodo) {
+  const burbuja = crear("article", "bubble bubble--bot");
+  burbuja.appendChild(nodo);
+  if (historico) historico.appendChild(burbuja);
+  desplazar();
+  return burbuja;
+}
+
+function burbujaError(mensaje, detalle) {
+  const burbuja = crear("article", "bubble bubble--error");
+  burbuja.appendChild(crear("p", null, mensaje));
+  if (detalle) burbuja.appendChild(crear("span", "bubble__attach", detalle));
+  if (historico) historico.appendChild(burbuja);
+  desplazar();
+}
+
+/* ====================== Caja de cristal (estados de carga) ================= */
+
+class CajaDeCristal {
+  constructor({ contenedor, lista, barra, meta }) {
+    this.contenedor = contenedor;
+    this.lista = lista;
+    this.barra = barra;
+    this.meta = meta;
+    this.inicio = 0;
+    this.temporizadores = [];
+    this.reloj = null;
+    this.cerrando = null;
+  }
+
+  abrir(etapas = ETAPAS) {
+    clearTimeout(this.cerrando);
+    this.detener();
+    this.inicio = performance.now();
+    // Cada nodo se comprueba antes de tocarlo: si el panel de telemetría no existe en el
+    // HTML, la consulta debe seguir su curso y devolver el cálculo igualmente.
+    if (this.meta) this.meta.textContent = "";
+    if (this.contenedor) this.contenedor.hidden = false;
+    if (this.lista) this.lista.replaceChildren();
+    if (this.barra) this.barra.style.width = "0%";
+
+    this.items = etapas.map((etapa) => {
+      const item = crear("li", "step");
+      const icono = crear("span", "step__icon", "○");
+      const texto = crear("span", "step__text", `${etapa.icono} ${etapa.texto}`);
+      const tiempo = crear("span", "step__time", "—");
+      item.append(icono, texto, tiempo);
+      if (this.lista) this.lista.appendChild(item);
+      return item;
+    });
+
+    etapas.forEach((etapa, indice) => {
+      this.temporizadores.push(setTimeout(() => this.activar(indice), etapa.ms));
+    });
+    this.reloj = setInterval(() => this.tic(), 100);
+    this.tic();
+    desplazar();
+  }
+
+  activar(indice) {
+    this.items.forEach((item, posicion) => {
+      if (posicion < indice) this.marcar(posicion, "hecha", "✓");
+    });
+    this.marcar(indice, "activa", "◐");
+  }
+
+  marcar(indice, estado, icono) {
+    const item = this.items[indice];
+    if (!item) return;
+    item.classList.remove("step--activa", "step--hecha", "step--error");
+    item.classList.add(`step--${estado}`);
+    const nodoIcono = item.querySelector(".step__icon");
+    const nodoTiempo = item.querySelector(".step__time");
+    if (nodoIcono) nodoIcono.textContent = icono;
+    if (nodoTiempo) nodoTiempo.textContent = this.transcurrido();
+  }
+
+  transcurrido() {
+    return `${((performance.now() - this.inicio) / 1000).toFixed(1)}s`;
+  }
+
+  tic() {
+    if (!this.barra && this.items.length === 0) return;
+    const restanteMs = LATENCIA_SIMULADA_MS - (performance.now() - this.inicio);
+    const avance = Math.min(95, (1 - restanteMs / LATENCIA_SIMULADA_MS) * 100);
+    if (this.barra) this.barra.style.width = `${Math.max(5, avance)}%`;
+
+    const activo = this.items.findIndex((item) => item.classList.contains("step--activa"));
+    if (activo >= 0) {
+      const nodoTiempo = this.items[activo].querySelector(".step__time");
+      if (nodoTiempo) nodoTiempo.textContent = this.transcurrido();
+    }
+  }
+
+  detener() {
+    this.temporizadores.forEach(clearTimeout);
+    this.temporizadores = [];
+    clearInterval(this.reloj);
+    this.reloj = null;
+  }
+
+  async ejecutar(promesa, etapas = ETAPAS) {
+    this.abrir(etapas);
+    let datos;
+    try {
+      datos = await promesa;
+    } catch (error) {
+      if (this.meta) this.meta.textContent = `falló tras ${this.transcurrido()}`;
+      this.items.forEach((item, indice) => {
+        if (item.classList.contains("step--activa")) this.marcar(indice, "error", "✕");
+      });
+      this.detener();
+      if (this.contenedor) {
+        const barra = this.contenedor.querySelector(".glass__bar span");
+        if (barra) barra.style.width = "100%";
+      }
+      this.cerrando = setTimeout(() => this.ocultar(), 1500);
+      throw error;
+    }
+
+    const duracionReal = performance.now() - this.inicio;
+    const restante = LATENCIA_SIMULADA_MS - duracionReal;
+    if (restante > 0) await esperar(restante);
+
+    this.detener();
+    this.items.forEach((item, indice) => this.marcar(indice, "hecha", "✓"));
+    if (this.barra) this.barra.style.width = "100%";
+    if (this.meta) {
+      this.meta.textContent = `servidor: ${Math.round(duracionReal)} ms · pipeline simulado ${(
+        LATENCIA_SIMULADA_MS / 1000
+      ).toFixed(1)}s`;
+    }
+    this.cerrando = setTimeout(() => this.ocultar(), 700);
+    return datos;
+  }
+
+  /** Cierra el panel de telemetría sin asumir que su nodo sigue existiendo. */
+  ocultar() {
+    if (this.contenedor) this.contenedor.hidden = true;
+  }
+}
+
+const cajaDeCristal = new CajaDeCristal({
+  contenedor: $("estados"),
+  lista: $("glass_steps"),
+  barra: $("glass_progress"),
+  meta: $("glass_meta"),
+});
+
+/* ======================= Respuesta estructurada (A/B/C) =================== */
+
+function bloque(tipo, etiqueta, titulo, chip) {
+  const seccion = crear("section", `block block--${tipo}`);
+  const cabecera = crear("header", "block__head");
+  cabecera.append(crear("span", "block__tag", etiqueta), crear("h3", null, titulo));
+  if (chip) cabecera.appendChild(chip);
+  const cuerpo = crear("div", "block__body");
+  seccion.append(cabecera, cuerpo);
+  return { seccion, cuerpo };
+}
+
+function dato(etiqueta, valor, clase) {
+  const caja = crear("div", clase ? `fact ${clase}` : "fact");
+  caja.append(crear("dt", null, etiqueta));
+  const contenido = crear("dd");
+  if (valor instanceof Node) contenido.appendChild(valor);
+  else contenido.textContent = valor ?? "n/d";
+  caja.appendChild(contenido);
+  return caja;
+}
+
+function chip(texto, variante) {
+  return crear("span", variante ? `chip chip--${variante}` : "chip", texto);
+}
+
+/* ===================== Proveedor de IA que respondió ====================== */
+
+/* El backend devuelve `proveedor` (gemini | groq | openai | local) y `origen`
+ * (llm | fallback). El badge lo traduce a una etiqueta legible: la fuente del
+ * análisis debe verse sin abrir la consola (redundancia visible a propósito). */
+const PROVEEDORES_IA = {
+  gemini: { icono: "🟢", nombre: "Gemini" },
+  groq: { icono: "⚡", nombre: "Groq" },
+  openai: { icono: "🟣", nombre: "OpenAI" },
+  local: { icono: "⚙️", nombre: "Motor Determinista Local" },
+};
+
+/** Acorta el id del modelo para que quepa en el badge ("openai/gpt-oss-120b"). */
+function modeloVisible(modelo) {
+  return String(modelo || "")
+    .replace(/^models\//, "")
+    .replace(/^openai\//, "")
+    .replace(/-latest$/, "");
+}
+
+/** { texto, plano, proveedor, detalle } del cerebro que resolvió la consulta. */
+function datosProveedor(semantico) {
+  const crudo = String((semantico && semantico.proveedor) || "").toLowerCase();
+  const clave = PROVEEDORES_IA[crudo] ? crudo : "local";
+  const meta = PROVEEDORES_IA[clave];
+  const esLocal = clave === "local";
+  const modelo = esLocal ? "" : modeloVisible(semantico && semantico.modelo);
+  const texto = modelo ? `${meta.icono} ${meta.nombre} · ${modelo}` : `${meta.icono} ${meta.nombre}`;
+  return {
+    texto,
+    plano: modelo ? `${meta.nombre} (${modelo})` : meta.nombre,
+    proveedor: clave,
+    detalle: semantico
+      ? `proveedor: ${clave} · origen: ${semantico.origen || "n/d"}${modelo ? ` · modelo: ${semantico.modelo}` : ""}`
+      : "sin análisis semántico",
+  };
+}
+
+function badgeProveedor(semantico) {
+  const { texto, proveedor, detalle } = datosProveedor(semantico);
+  const badge = crear("span", "badge-ia", texto);
+  badge.dataset.proveedor = proveedor;
+  badge.title = `Cerebro que resolvió la consulta — ${detalle}`;
+  return badge;
+}
+
+/** A) Qué dijo la IA + la cita del RAG. */
+function bloqueLegal(datos) {
+  const semantico = datos.analisis_semantico;
+  const sustento = datos.sustento_legal;
+  // Badge del proveedor real (🟢 Gemini · ⚡ Groq · ⚙️ local), no el id crudo del modelo.
+  const cabeceraChip = badgeProveedor(semantico);
+  const { seccion, cuerpo } = bloque(
+    "legal",
+    "A",
+    "Análisis legal · IA + RAG del Estatuto Tributario",
+    cabeceraChip,
+  );
+
+  const hechos = crear("dl", "facts");
+  hechos.append(
+    dato("¿Es deducible?", semantico ? (semantico.es_deducible ? "Sí" : "No") : "n/d"),
+    dato(
+      "Concepto detectado por la IA",
+      (semantico && semantico.tipo_concepto) || (datos.calculo && datos.calculo.categoria_descripcion) || "n/d",
+    ),
+    dato(
+      "Categoría tributaria",
+      datos.calculo ? ETIQUETAS_CONCEPTO[datos.calculo.categoria_concepto] || datos.calculo.categoria_descripcion : "n/d",
+    ),
+  );
+  if (datos.calculo && datos.calculo.origen_gasto === "declarado_por_usuario") {
+    const origenMonto = semantico && semantico.origen_gasto ? ` · ${semantico.origen_gasto}` : "";
+    hechos.appendChild(
+      dato(
+        `Gasto extraído de tu mensaje${origenMonto}`,
+        dinero(datos.calculo.base_deducible, datos.calculo.moneda || MONEDA_POR_DEFECTO),
+        "fact--declarado",
+      ),
+    );
+  }
+  cuerpo.appendChild(hechos);
+
+  const explicacion = datos.explicacion_legal || (semantico && semantico.explicacion_legal);
+  if (explicacion) {
+    const cita = crear("p", "quote", recortar(explicacion, 520));
+    cuerpo.appendChild(cita);
+  }
+
+  if (sustento && sustento.fragmento) {
+    const tarjeta = crear("div", "citation");
+    const titulo = crear("p", "citation__title", `📚 ${sustento.titulo || "Criterio general de deducibilidad"}`);
+    titulo.appendChild(
+      crear(
+        "span",
+        "citation__score",
+        ` · ${sustento.fuente}${sustento.puntaje ? ` · similitud ${sustento.puntaje}` : ""}`,
+      ),
+    );
+    tarjeta.appendChild(titulo);
+
+    if (sustento.fragmento.length > 320) {
+      tarjeta.appendChild(crear("p", "citation__body", recortar(sustento.fragmento, 320)));
+      const detalle = crear("details");
+      detalle.append(
+        crear("summary", null, "Ver artículo completo"),
+        crear("p", "citation__body", sustento.fragmento),
+      );
+      tarjeta.appendChild(detalle);
+    } else {
+      tarjeta.appendChild(crear("p", "citation__body", sustento.fragmento));
+    }
+    cuerpo.appendChild(tarjeta);
+  }
+
+  return seccion;
+}
+
+/** B) Los valores del motor determinista. */
+function bloqueMatematica(datos) {
+  const calculo = datos.calculo;
+  const factura = datos.factura;
+  const moneda = calculo.moneda || MONEDA_POR_DEFECTO;
+  const esGasto = calculo.rol === "gasto";
+  const { seccion, cuerpo } = bloque(
+    "math",
+    "B",
+    `Matemática determinista · tax_engine.py · ${moneda}`,
+    chip(esGasto ? "rol gasto · sin retención" : `retención ${porcentaje(calculo.tasa_retencion)}`),
+  );
+
+  const declarado = calculo.origen_gasto === "declarado_por_usuario";
+  const hechos = crear("dl", "facts");
+  const etiquetaBase = esGasto
+    ? "Base gravable del gasto"
+    : declarado
+      ? factura
+        ? "Ingreso facturado (base imponible)"
+        : "Ingreso declarado (base imponible)"
+      : "Base gravable";
+  hechos.appendChild(dato(etiquetaBase, dinero(calculo.base_gravable, moneda)));
+  if (factura) {
+    // Sólo tiene sentido con un comprobante adjunto: sin XML no hay IVA ni total que auditar.
+    hechos.append(
+      dato(esGasto ? "IVA del recibo (descontable)" : "IVA declarado", dinero(factura.iva_monto, moneda)),
+      dato(esGasto ? "Total pagado en el recibo" : "Total del comprobante", dinero(factura.total, moneda)),
+    );
+  }
+  hechos.append(
+    dato(
+      esGasto
+        ? "Retención en la fuente (no aplica: eres el comprador)"
+        : `Retención en la fuente (${porcentaje(calculo.tasa_retencion)})`,
+      dinero(calculo.retencion_fuente, moneda),
+      "fact--destacado",
+    ),
+  );
+
+  if (declarado) {
+    hechos.appendChild(
+      dato("Gasto deducible declarado", dinero(calculo.base_deducible, moneda), "fact--declarado"),
+    );
+  }
+
+  hechos.appendChild(
+    dato(
+      `Ahorro fiscal por deducción (${porcentaje(calculo.tasa_marginal_renta)} marginal)`,
+      dinero(calculo.ahorro_por_deduccion, moneda),
+      "fact--destacado",
+    ),
+  );
+  if (!esGasto) {
+    hechos.appendChild(
+      dato("Total neto a recibir", dinero(calculo.costo_neto, moneda), "fact--destacado"),
+    );
+  }
+  cuerpo.appendChild(hechos);
+
+  if (Array.isArray(calculo.detalle_calculo) && calculo.detalle_calculo.length > 0) {
+    const formulas = crear("div", "formulas");
+    calculo.detalle_calculo.forEach((paso) => {
+      const linea = crear("p", "formula");
+      linea.append(crear("b", null, `${paso.concepto}: `), document.createTextNode(paso.formula));
+      formulas.appendChild(linea);
+    });
+    cuerpo.appendChild(formulas);
+  }
+
+  return seccion;
+}
+
+/** C) Alertas y validaciones, en rojo / amarillo. */
+function bloqueAlertas(datos) {
+  const alertas = Array.isArray(datos.alertas) ? datos.alertas : [];
+  const hayAltas = alertas.some((alerta) => alerta.severidad === "alta");
+  const { seccion, cuerpo } = bloque(
+    "alertas",
+    "C",
+    "Alertas del comprobante",
+    chip(`${alertas.length} observación(es)`, hayAltas ? "no" : "warn"),
+  );
+  seccion.dataset.nivel = hayAltas ? "alta" : "normal";
+
+  if (alertas.length === 0) {
+    cuerpo.appendChild(crear("p", "sin-alertas", "✓ Sin observaciones: el comprobante es consistente."));
+  } else {
+    const lista = crear("ul", "alertas");
+    alertas.forEach((alerta) => {
+      const icono = alerta.severidad === "alta" ? "⛔" : alerta.severidad === "media" ? "⚠️" : "•";
+      const item = crear("li", `alerta alerta--${alerta.severidad}`);
+      const contenido = crear("div");
+      contenido.appendChild(crear("span", null, `${icono} ${alerta.mensaje}`));
+      contenido.appendChild(crear("span", "alerta__code", `${alerta.codigo}${alerta.campo ? ` · ${alerta.campo}` : ""}`));
+      item.appendChild(contenido);
+      lista.appendChild(item);
+    });
+    cuerpo.appendChild(lista);
+  }
+
+  if (Array.isArray(datos.validaciones) && datos.validaciones.length > 0) {
+    const validaciones = crear("div", "validaciones");
+    datos.validaciones.forEach((validacion) => {
+      const icono = validacion.estado === "ok" ? "✓" : validacion.estado === "advertencia" ? "!" : "✕";
+      const fila = crear("div", "validacion");
+      fila.append(
+        crear("span", null, icono),
+        crear("span", "validacion__campo", validacion.campo),
+        crear("span", null, recortar(validacion.mensaje, 130)),
+      );
+      validaciones.appendChild(fila);
+    });
+    cuerpo.appendChild(validaciones);
+  }
+
+  return seccion;
+}
+
+/* ================== Radar de auditoría DIAN (Art. 647 ET) ================= */
+
+const ETIQUETAS_RIESGO = { verde: "RIESGO BAJO", ambar: "PRECAUCIÓN", rojo: "ALTO RIESGO" };
+const POSICION_RIESGO = { verde: 12, ambar: 52, rojo: 92 };
+const LEYENDA_RIESGO = "Verde = bajo · Ámbar = precaución · Rojo = alto riesgo";
+
+function escalarRiesgo(actual, nuevo) {
+  return NIVELES_RIESGO[nuevo] > NIVELES_RIESGO[actual] ? nuevo : actual;
+}
+
+/**
+ * Evalúa el riesgo de auditoría a partir de la respuesta del backend.
+ * Rojo: gastos personales/no deducibles o alertas de severidad alta.
+ * Ámbar: gasto sin factura que lo respalde u observaciones medias.
+ * Verde: tecnología con relación de causalidad y factura electrónica válida.
+ */
+function evaluarRiesgo(datos, textoConsulta) {
+  let nivel = "verde";
+  const motivos = [];
+  const alertas = Array.isArray(datos.alertas) ? datos.alertas : [];
+  const calculo = datos.calculo || {};
+  const semantico = datos.analisis_semantico || {};
+  const texto = `${textoConsulta || ""} ${semantico.tipo_concepto || ""}`.toLowerCase();
+
+  const palabra = PALABRAS_RIESGO.find((termino) => texto.includes(termino));
+  if (palabra) {
+    nivel = escalarRiesgo(nivel, "rojo");
+    motivos.push(
+      `La consulta menciona «${palabra}»: sin relación de causalidad el gasto no es deducible ` +
+        `de renta y la DIAN puede rechazarlo (Art. 107 ET).`,
+    );
+  }
+
+  // Sólo hay riesgo de deducción improcedente si en la consulta hay un gasto en juego: un
+  // comprobante adjunto o un gasto declarado por voz/texto. Una consulta que sólo declara
+  // ingresos no arriesga deducción alguna.
+  const gastoDeclarado =
+    typeof semantico.monto_gasto_declarado === "number" && semantico.monto_gasto_declarado > 0;
+  const hayGastoEnJuego = Boolean(datos.factura) || gastoDeclarado;
+
+  if (hayGastoEnJuego && calculo.es_deducible === false) {
+    nivel = escalarRiesgo(nivel, "rojo");
+    motivos.push(
+      "El gasto no es deducible: incluirlo en la declaración puede generar sanción por " +
+        "improcedencia (Art. 647 ET).",
+    );
+  }
+
+  const altas = alertas.filter((alerta) => alerta.severidad === "alta");
+  if (altas.length > 0) {
+    nivel = escalarRiesgo(nivel, "rojo");
+    motivos.push(`${altas.length} alerta(s) de severidad alta: corrige el soporte antes de declarar.`);
+  }
+
+  if (calculo.origen_gasto === "declarado_por_usuario") {
+    nivel = escalarRiesgo(nivel, "ambar");
+    motivos.push("El gasto se declaró por voz o texto y no quedó respaldado con factura electrónica (Art. 771-2 ET).");
+  }
+
+  const medias = alertas.filter((alerta) => alerta.severidad === "media");
+  if (medias.length > 0) {
+    nivel = escalarRiesgo(nivel, "ambar");
+    motivos.push(`${medias.length} observación(es) de severidad media: refuerza el soporte documental.`);
+  }
+
+  if (typeof datos.puntaje === "number" && datos.puntaje < 90) {
+    nivel = escalarRiesgo(nivel, "ambar");
+    motivos.push(`Puntaje de validez ${datos.puntaje}/100: por debajo del umbral recomendado (90).`);
+  }
+
+  if (nivel === "verde") {
+    motivos.push(
+      hayGastoEnJuego
+        ? "Cumplimiento Legal: gasto de tecnología con relación de causalidad, soportado en factura " +
+            "electrónica de venta válida (Arts. 107 y 616-1 ET)."
+        : "Cumplimiento Legal: retención en la fuente liquidada sobre el ingreso declarado, sin gasto " +
+            "deducible en juego (Arts. 383 y 392 ET).",
+    );
+  }
+
+  return { nivel, motivos };
+}
+
+function bloqueRadar(datos, textoConsulta) {
+  const { nivel, motivos } = evaluarRiesgo(datos, textoConsulta);
+  const { seccion, cuerpo } = bloque(
+    "radar",
+    "⚖",
+    "Radar de Auditoría DIAN (Art. 647 ET)",
+    chip(ETIQUETAS_RIESGO[nivel], nivel === "verde" ? "ok" : nivel === "rojo" ? "no" : "warn"),
+  );
+  seccion.dataset.nivel = nivel;
+
+  const radar = crear("div", "radar");
+  radar.dataset.nivel = nivel;
+  const escala = crear("div", "radar__escala");
+  const marca = crear("span", "radar__marca");
+  escala.appendChild(marca);
+  const lectura = crear("div", "radar__lectura");
+  lectura.append(
+    crear("span", "radar__nivel", `${ETIQUETAS_RIESGO[nivel]} · ${nivel.toUpperCase()}`),
+    crear("span", null, LEYENDA_RIESGO),
+  );
+  radar.append(escala, lectura);
+
+  const lista = crear("ul", "radar__motivos");
+  motivos.forEach((motivo) => lista.appendChild(crear("li", null, motivo)));
+  radar.appendChild(lista);
+  cuerpo.appendChild(radar);
+
+  // La aguja se desliza hasta su posición para que el semáforo se lea como animación.
+  requestAnimationFrame(() => {
+    marca.style.left = `${POSICION_RIESGO[nivel]}%`;
+  });
+
+  return seccion;
+}
+
+/* ============== Modo Desarrollador: exportación de servicios ============== */
+
+function bloqueExportacion(datos) {
+  const calculo = datos.calculo;
+  const moneda = calculo.moneda || MONEDA_POR_DEFECTO;
+  const { seccion, cuerpo } = bloque(
+    "export",
+    "🌎",
+    "Modo Desarrollador · Exportación de servicios (Art. 481 ET)",
+    chip("IVA exento · sin retención"),
+  );
+
+  const hechos = crear("dl", "facts");
+  hechos.append(
+    dato("Régimen tributario", "Exportación de servicios"),
+    dato("IVA facturado", "Exento (0%) — Art. 481 ET lit. c"),
+    dato("Retención en la fuente", "No aplica: el pagador está domiciliado en el exterior"),
+    dato("TRM de referencia", `COP ${formatoCop.format(TRM_COP_USD)} / USD 1`),
+    dato("Neto a recibir", dinero(calculo.costo_neto, moneda), "fact--destacado"),
+    dato(
+      "Equivalente en dólares",
+      `USD ${formatoDecimal.format(calculo.costo_neto / TRM_COP_USD)}`,
+      "fact--declarado",
+    ),
+  );
+  cuerpo.appendChild(hechos);
+  cuerpo.appendChild(
+    crear(
+      "p",
+      "quote",
+      "Para acreditar la exención: inscripción como exportador de servicios en el RUT, contrato u " +
+        "orden de compra y certificación de uso exclusivo en el exterior (DUR 1080, art. 2.10.2.6.12).",
+    ),
+  );
+
+  return seccion;
+}
+
+/** Evidencia del recibo físico "leído" por la visión simulada. */
+function bloqueRecibo(evidencia) {
+  if (!evidencia) return null;
+  const { recibo, nombre, miniatura } = evidencia;
+  const caja = crear("div", "recibo");
+  const imagen = crear("img", "recibo__mini");
+  imagen.src = miniatura;
+  imagen.alt = `Recibo escaneado: ${nombre}`;
+  const datos = crear("div", "recibo__datos");
+  datos.append(
+    crear("strong", null, `📷 ${recibo.emisor}`),
+    crear("span", null, recibo.concepto),
+    crear(
+      "span",
+      null,
+      `Base ${dinero(recibo.base, "COP")} · IVA ${dinero(recibo.iva, "COP")} · ` +
+        `Total ${dinero(recibo.base + recibo.iva, "COP")}`,
+    ),
+    crear("span", null, `Visión simulada (demo) · archivo ${nombre}`),
+  );
+  caja.append(imagen, datos);
+  return caja;
+}
+
+function cabeceraComprobante(datos) {
+  const factura = datos.factura;
+  const fila = crear("div", "doc");
+  if (factura) {
+    const piezas = [
+      ["Documento", [factura.tipo_comprobante, factura.numero].filter(Boolean).join(" ") || "—"],
+      ["Emisor", recortar(factura.emisor_razon_social || "no identificado", 34)],
+      ["NIT", factura.emisor_nit || "n/d"],
+      ["Formato", [etiquetaFormato(factura.formato), factura.version].filter(Boolean).join(" · ")],
+      ["Fecha", factura.fecha_emision || "n/d"],
+    ];
+    piezas.forEach(([etiqueta, valor]) => {
+      const span = crear("span");
+      span.append(crear("strong", null, `${etiqueta}: `), document.createTextNode(valor));
+      fila.appendChild(span);
+    });
+  } else {
+    // Consulta escrita con cifras: no hay XML que auditar, sólo el mensaje del usuario.
+    const span = crear("span");
+    span.append(
+      crear("strong", null, "Origen: "),
+      document.createTextNode("cifras de tu mensaje · sin comprobante adjunto"),
+    );
+    fila.appendChild(span);
+  }
+  // Badge del cerebro de IA + estado del comprobante, agrupados a la derecha para que la
+  // cabecera no se fragmente cuando la columna es estrecha. El badge es la misma fuente
+  // que el de "Análisis Legal": redundancia deliberada para la demo.
+  const grupo = crear("div", "doc__estado");
+  grupo.append(badgeProveedor(datos.analisis_semantico), chip(
+    `${datos.estado}${typeof datos.puntaje === "number" ? ` · ${datos.puntaje}/100` : ""}`,
+    datos.estado === "valido" ? "ok" : datos.estado === "invalido" ? "no" : "warn",
+  ));
+  fila.appendChild(grupo);
+  return fila;
+}
+
+/* ============== Resumen fiscal exportable (copiar para el contador) ======= */
+
+function fechaHumana() {
+  const ahora = new Date();
+  const dos = (valor) => String(valor).padStart(2, "0");
+  return (
+    `${dos(ahora.getDate())}/${dos(ahora.getMonth() + 1)}/${ahora.getFullYear()} ` +
+    `${dos(ahora.getHours())}:${dos(ahora.getMinutes())}`
+  );
+}
+
+/** Texto limpio y autosuficiente: montos en COP, retenciones y artículos citados. */
+function resumenFiscal(datos) {
+  const calculo = datos.calculo || {};
+  const factura = datos.factura || null;
+  const semantico = datos.analisis_semantico || {};
+  const moneda = calculo.moneda || MONEDA_POR_DEFECTO;
+  const riesgo = evaluarRiesgo(datos, textoUltimaConsulta);
+  const lineas = [];
+  const separar = () => lineas.push("");
+
+  lineas.push("RESUMEN FISCAL · TRIBUTUN (Colombia)");
+  lineas.push(`Fecha del análisis: ${fechaHumana()}`);
+  lineas.push(
+    factura
+      ? "Origen: factura electrónica DIAN adjunta"
+      : "Origen: cifras declaradas en el mensaje (sin comprobante adjunto)",
+  );
+  lineas.push(`Cerebro de IA: ${datosProveedor(semantico).plano}`);
+
+  if (factura) {
+    separar();
+    lineas.push("COMPROBANTE");
+    lineas.push(`Documento: ${[factura.tipo_comprobante, factura.numero].filter(Boolean).join(" ") || "n/d"}`);
+    lineas.push(`Emisor: ${factura.emisor_razon_social || "n/d"} · NIT ${factura.emisor_nit || "n/d"}`);
+    if (factura.fecha_emision) lineas.push(`Fecha de emisión: ${factura.fecha_emision}`);
+    if (factura.cufe) lineas.push(`CUFE: ${factura.cufe}`);
+    lineas.push(`Formato: ${etiquetaFormato(factura.formato)}${factura.version ? ` · ${factura.version}` : ""}`);
+  }
+
+  separar();
+  lineas.push("CONCEPTO Y RÉGIMEN");
+  lineas.push(`Concepto (ingreso): ${semantico.tipo_concepto || calculo.tipo_concepto || "n/d"}`);
+  lineas.push(
+    `Categoría tributaria: ${
+      ETIQUETAS_CONCEPTO[calculo.categoria_concepto] || calculo.categoria_descripcion || "n/d"
+    }`,
+  );
+  lineas.push(`Rol del comprobante: ${calculo.rol === "gasto" ? "compra propia (gasto)" : "ingreso propio"}`);
+  lineas.push(
+    `Régimen: ${
+      calculo.regimen === "exportacion_servicios"
+        ? "exportación de servicios · IVA exento (Art. 481 ET lit. c)"
+        : "local"
+    }`,
+  );
+  if (calculo.regimen === "exportacion_servicios") {
+    lineas.push(`TRM de referencia: COP ${formatoCop.format(TRM_COP_USD)} / USD 1`);
+  }
+
+  separar();
+  lineas.push(`VALORES (${moneda})`);
+  lineas.push(`Base gravable: ${dinero(calculo.base_gravable, moneda)}`);
+  if (factura) {
+    lineas.push(`IVA: ${dinero(factura.iva_monto, moneda)}`);
+    lineas.push(`Total del comprobante: ${dinero(factura.total, moneda)}`);
+  }
+  lineas.push(
+    `Retención en la fuente (${porcentaje(calculo.tasa_retencion)}): ${dinero(calculo.retencion_fuente, moneda)}`,
+  );
+  if (calculo.origen_gasto === "declarado_por_usuario") {
+    lineas.push(`Gasto deducible declarado: ${dinero(calculo.base_deducible, moneda)}`);
+  }
+  lineas.push(
+    `Ahorro por deducción (${porcentaje(calculo.tasa_marginal_renta)} marginal): ` +
+      `${dinero(calculo.ahorro_por_deduccion, moneda)}`,
+  );
+  if (calculo.rol !== "gasto") {
+    lineas.push(`Neto a recibir: ${dinero(calculo.costo_neto, moneda)}`);
+  }
+
+  separar();
+  lineas.push("SUSTENTO LEGAL (Estatuto Tributario)");
+  const referencias = Array.isArray(calculo.referencias_legales) ? calculo.referencias_legales : [];
+  referencias.forEach((referencia) => lineas.push(`- ${referencia}`));
+  if (datos.sustento_legal && datos.sustento_legal.fragmento) {
+    const titulo = datos.sustento_legal.titulo || "Criterio recuperado por el RAG legal";
+    lineas.push(`- ${titulo} · fuente: ${datos.sustento_legal.fuente}`);
+  }
+  if (referencias.length === 0 && !(datos.sustento_legal && datos.sustento_legal.fragmento)) {
+    lineas.push("- Sin referencias recuperadas para esta consulta.");
+  }
+
+  separar();
+  lineas.push("ALERTAS Y VALIDACIONES");
+  const alertas = Array.isArray(datos.alertas) ? datos.alertas : [];
+  if (alertas.length === 0) {
+    lineas.push("- Sin observaciones.");
+  } else {
+    alertas.forEach((alerta) => {
+      lineas.push(`- [${alerta.severidad}] ${alerta.codigo}${alerta.campo ? ` (${alerta.campo})` : ""}: ${alerta.mensaje}`);
+    });
+  }
+
+  separar();
+  lineas.push(
+    `Radar de auditoría DIAN (Art. 647 ET): ${ETIQUETAS_RIESGO[riesgo.nivel]}` +
+      `${typeof datos.puntaje === "number" ? ` · puntaje ${datos.puntaje}/100` : ""}`,
+  );
+  separar();
+  lineas.push("Aritmética: motor determinista de Tributun (tax_engine.py); la IA no calcula cifras.");
+  lineas.push("Documento de apoyo tributario: no sustituye la declaración firmada por el contador.");
+  return lineas.join("\n");
+}
+
+/** Copia al portapapeles con respaldo para contextos sin permiso o sin HTTPS. */
+async function copiarTexto(texto) {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch (error) {
+    /* Permiso denegado o contexto no seguro: se intenta el respaldo clásico. */
+  }
+  try {
+    if (!document.body) return false;
+    const area = crear("textarea");
+    area.value = texto;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const copiado = typeof document.execCommand === "function" && document.execCommand("copy");
+    document.body.removeChild(area);
+    return Boolean(copiado);
+  } catch (error) {
+    return false;
+  }
+}
+
+function botonResumenFiscal(datos) {
+  const boton = crear("button", "btn-resumen", "📄 Copiar Resumen para Contador");
+  boton.type = "button";
+  boton.title = "Copia un resumen limpio en COP con retenciones y artículos del Estatuto Tributario";
+  let temporizador = null;
+
+  boton.addEventListener("click", async () => {
+    const copiado = await copiarTexto(resumenFiscal(datos));
+    boton.classList.toggle("btn-resumen--ok", copiado);
+    boton.textContent = copiado ? "✓ Resumen copiado" : "⚠ No se pudo copiar";
+    if (temporizador) clearTimeout(temporizador);
+    temporizador = setTimeout(() => {
+      boton.classList.remove("btn-resumen--ok");
+      boton.textContent = "📄 Copiar Resumen para Contador";
+    }, 2400);
+  });
+
+  return boton;
+}
+
+/* ---------------- Panel de telemetría fiscal (cálculo en vivo) ------------ */
+
+/** Orden de severidad de las alertas del backend (alta > media > baja). */
+const ORDEN_SEVERIDAD = { alta: 3, media: 2, baja: 1 };
+
+/**
+ * Vuelca el cálculo determinista, el sustento legal y las alertas en el panel
+ * superior. Usa las claves EXACTAS del motor (`retencion_fuente`,
+ * `ahorro_por_deduccion`, `costo_neto`) y comprueba cada nodo antes de escribir:
+ * el panel se está rediseñando y un id ausente no debe romper el render
+ * (bug histórico: "Cannot set properties of null (setting 'textContent')").
+ */
+function pintarPanelFiscal(datos) {
+  const panel = $("panel_derecho");
+  if (!panel) return;
+
+  const calculo = datos && datos.calculo ? datos.calculo : null;
+  if (!calculo) return;
+
+  const moneda = calculo.moneda || MONEDA_POR_DEFECTO;
+
+  // 1) Montos en COP: cifras que ya calculó tax_engine.py (la IA nunca calcula).
+  escribir($("retencion_valor"), dinero(calculo.retencion_fuente, moneda));
+  escribir($("ahorro_valor"), dinero(calculo.ahorro_por_deduccion, moneda));
+  escribir($("neto_valor"), dinero(calculo.costo_neto, moneda));
+
+  const seccionRetencion = $("retencion");
+  if (seccionRetencion) {
+    seccionRetencion.title =
+      `Retención en la fuente ${porcentaje(calculo.tasa_retencion)} sobre ${dinero(calculo.base_gravable, moneda)}`;
+  }
+  const seccionAhorro = $("ahorro");
+  if (seccionAhorro) {
+    seccionAhorro.title = calculo.es_deducible
+      ? `Gasto deducible ${dinero(calculo.base_deducible, moneda)} × ${porcentaje(calculo.tasa_marginal_renta)} (Art. 107 ET)`
+      : "Sin gasto deducible en juego (no se estima ahorro)";
+  }
+  const seccionNeto = $("neto");
+  if (seccionNeto) {
+    seccionNeto.title =
+      calculo.rol === "gasto"
+        ? "Neto de una compra: IVA descontable (Art. 485 ET)"
+        : `Neto a recibir tras la retención (${calculo.regimen || "local"})`;
+  }
+
+  // 2) Texto legal: primera referencia del Estatuto Tributario que citó el motor.
+  const referencias = Array.isArray(calculo.referencias_legales) ? calculo.referencias_legales : [];
+  const tituloRag = datos && datos.sustento_legal && datos.sustento_legal.titulo ? datos.sustento_legal.titulo : "";
+  escribir($("panel_legal_valor"), referencias[0] || tituloRag || "Sin referencia legal");
+  const seccionLegal = $("panel_legal");
+  if (seccionLegal) {
+    seccionLegal.title = [...referencias, tituloRag].filter(Boolean).join(" — ") || "Sin referencia legal recuperada";
+  }
+
+  // 3) Alertas: sólo el conteo y la severidad máxima; el detalle vive en la burbuja.
+  const alertas = Array.isArray(datos.alertas) ? datos.alertas : [];
+  const masGrave = alertas.reduce((peor, alerta) => {
+    const actual = ORDEN_SEVERIDAD[alerta && alerta.severidad] || 0;
+    return actual > (ORDEN_SEVERIDAD[peor] || 0) ? alerta.severidad : peor;
+  }, "baja");
+  escribir(
+    $("panel_alertas_valor"),
+    alertas.length === 0 ? "Sin alertas" : `${alertas.length} · ${masGrave}`,
+  );
+  const seccionAlertas = $("panel_alertas");
+  if (seccionAlertas) {
+    seccionAlertas.title = alertas.length === 0
+      ? "El motor no reportó alertas para esta consulta"
+      : alertas.map((alerta) => `${alerta.codigo}: ${alerta.mensaje}`).join(" | ");
+  }
+  panel.dataset.severidad = alertas.length ? masGrave : "";
+  panel.hidden = false;
+}
+
+function renderRespuesta(datos, evidencia) {
+  const contenedor = crear("div", "respuesta");
+  contenedor.appendChild(crear("p", null, datos.mensaje || "Respuesta sin mensaje."));
+
+  if (datos.calculo) {
+    // Panel superior de telemetría: montos en COP, sustento legal y alertas.
+    pintarPanelFiscal(datos);
+    // El motor determinista calculó: con factura XML adjunta o con las cifras del mensaje.
+    const recibo = bloqueRecibo(evidencia);
+    if (recibo) contenedor.appendChild(recibo);
+
+    contenedor.appendChild(cabeceraComprobante(datos));
+    contenedor.appendChild(bloqueLegal(datos));
+    contenedor.appendChild(bloqueMatematica(datos));
+    contenedor.appendChild(bloqueRadar(datos, textoUltimaConsulta));
+    if (datos.calculo.regimen === "exportacion_servicios") {
+      contenedor.appendChild(bloqueExportacion(datos));
+    }
+    contenedor.appendChild(bloqueAlertas(datos));
+    contenedor.appendChild(botonResumenFiscal(datos));
+
+    if (Array.isArray(datos.resumen) && datos.resumen.length > 0) {
+      const detalle = crear("details");
+      const lista = crear("ul", "resumen");
+      datos.resumen.forEach((linea) => lista.appendChild(crear("li", null, linea)));
+      detalle.append(crear("summary", null, "Ver resumen técnico"), lista);
+      contenedor.appendChild(detalle);
+    }
+  } else {
+    // Consulta libre (sin cifras): mensaje informativo + sustento legal recuperado.
+    if (datos.sustento_legal && datos.sustento_legal.fragmento) {
+      contenedor.appendChild(bloqueLegal(datos));
+    }
+  }
+
+  burbujaBot(contenedor);
+}
+
+/* ================================ Envío =================================== */
+
+/* ------------------------------- Validación ------------------------------- */
+
+function esAudio(nombre) {
+  const limpio = (nombre || "").toLowerCase();
+  return EXTENSIONES_AUDIO.some((extension) => limpio.endsWith(extension));
+}
+
+function archivoValido(archivo) {
+  if (!archivo.name.toLowerCase().endsWith(".xml")) {
+    burbujaError("El archivo debe tener extensión .xml.", `Recibido: ${archivo.name}`);
+    return false;
+  }
+  if (archivo.size > MAX_XML_BYTES) {
+    burbujaError(
+      `El archivo supera el límite de 2 MB.`,
+      `${archivo.name} · ${bytesLegibles(archivo.size)}`,
+    );
+    return false;
+  }
+  if (archivo.size === 0) {
+    burbujaError("El archivo está vacío.", archivo.name);
+    return false;
+  }
+  return true;
+}
+
+function audioValido(archivo) {
+  if (!esAudio(archivo.name)) {
+    burbujaError("Formato de audio no soportado.", `Recibido: ${archivo.name}`);
+    return false;
+  }
+  if (archivo.size > MAX_AUDIO_BYTES) {
+    burbujaError("El audio supera el límite de 25 MB.", `${archivo.name} · ${bytesLegibles(archivo.size)}`);
+    return false;
+  }
+  if (archivo.size === 0) {
+    burbujaError("El audio está vacío.", archivo.name);
+    return false;
+  }
+  return true;
+}
+
+/* ------------------- Modo Desarrollador / Exportación --------------------- */
+
+function actualizarModoExportador() {
+  if (!botonExportador) return;
+  botonExportador.setAttribute("aria-pressed", exportacion ? "true" : "false");
+  if (badgeTrm) {
+    badgeTrm.hidden = !exportacion;
+    badgeTrm.textContent = `TRM: COP ${formatoCop.format(TRM_COP_USD)}`;
+  }
+  escribir(pista, exportacion
+    ? "Modo Desarrollador activo: el motor factura el servicio exento de IVA y sin retención en la fuente (Art. 481 ET lit. c)."
+    : PISTA_POR_DEFECTO);
+}
+
+function alternarModoExportador() {
+  exportacion = !exportacion;
+  actualizarModoExportador();
+}
+
+/* ------------------------- Escáner de recibos físicos --------------------- */
+
+function esImagen(nombre) {
+  const limpio = (nombre || "").toLowerCase();
+  return EXTENSIONES_IMAGEN.some((extension) => limpio.endsWith(extension));
+}
+
+function imagenValida(archivo) {
+  if (!esImagen(archivo.name)) {
+    burbujaError("El recibo debe ser una imagen .jpg o .png.", `Recibido: ${archivo.name}`);
+    return false;
+  }
+  if (archivo.size > MAX_IMAGEN_BYTES) {
+    burbujaError("La imagen supera el límite de 8 MB.", `${archivo.name} · ${bytesLegibles(archivo.size)}`);
+    return false;
+  }
+  if (archivo.size === 0) {
+    burbujaError("La imagen está vacía.", archivo.name);
+    return false;
+  }
+  return true;
+}
+
+/** Elige el recibo que la "visión" devuelve: por nombre de archivo o rotando el catálogo. */
+function elegirRecibo(nombreArchivo) {
+  const limpio = (nombreArchivo || "").toLowerCase();
+  const porNombre = CATALOGO_ESCANEO.find((recibo) =>
+    recibo.claves.some((clave) => limpio.includes(clave)),
+  );
+  if (porNombre) return porNombre;
+  const recibo = CATALOGO_ESCANEO[indiceEscaneo % CATALOGO_ESCANEO.length];
+  indiceEscaneo += 1;
+  return recibo;
+}
+
+/** Dictamen "leído" por la visión simulada: reconstruye el recibo como factura UBL 2.1 DIAN. */
+function xmlDeRecibo(recibo) {
+  const total = recibo.base + recibo.iva;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+         xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+         xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:UBLVersionID>UBL 2.1</cbc:UBLVersionID>
+  <cbc:ID>${recibo.numero}</cbc:ID>
+  <cbc:UUID schemeName="CUFE-SHA384">${recibo.cufe}</cbc:UUID>
+  <cbc:IssueDate>${recibo.fecha}</cbc:IssueDate>
+  <cbc:DocumentCurrencyCode>COP</cbc:DocumentCurrencyCode>
+  <cac:AccountingSupplierParty>
+    <cac:Party>
+      <cac:PartyTaxScheme>
+        <cbc:RegistrationName>${recibo.emisor}</cbc:RegistrationName>
+        <cbc:CompanyID schemeName="31">${recibo.nit}</cbc:CompanyID>
+      </cac:PartyTaxScheme>
+    </cac:Party>
+  </cac:AccountingSupplierParty>
+  <cac:TaxTotal>
+    <cbc:TaxAmount currencyID="COP">${recibo.iva.toFixed(2)}</cbc:TaxAmount>
+  </cac:TaxTotal>
+  <cac:LegalMonetaryTotal>
+    <cbc:LineExtensionAmount currencyID="COP">${recibo.base.toFixed(2)}</cbc:LineExtensionAmount>
+    <cbc:TaxExclusiveAmount currencyID="COP">${recibo.base.toFixed(2)}</cbc:TaxExclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="COP">${total.toFixed(2)}</cbc:TaxInclusiveAmount>
+    <cbc:PayableAmount currencyID="COP">${total.toFixed(2)}</cbc:PayableAmount>
+  </cac:LegalMonetaryTotal>
+  <cac:InvoiceLine>
+    <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="COP">${recibo.base.toFixed(2)}</cbc:LineExtensionAmount>
+    <cac:Item>
+      <cbc:Description>${recibo.concepto}</cbc:Description>
+    </cac:Item>
+  </cac:InvoiceLine>
+</Invoice>`;
+}
+
+function mensajeDeRecibo(recibo, nombreArchivo) {
+  return (
+    `Escaneé un gasto físico desde ${nombreArchivo}: ${recibo.concepto} ` +
+    `en ${recibo.emisor} por ${dinero(recibo.base, "COP")} más IVA. ¿Es deducible de mi renta?`
+  );
+}
+
+function actualizarBotonEscaneo() {
+  if (!labelEscaneo) return;
+  labelEscaneo.classList.toggle("file--escaneando", escaneando);
+  escribir(textoEscaneo, escaneando ? "Leyendo recibo…" : "Escanear Gasto Físico");
+}
+
+/** Simula el OCR, reconstruye la factura y la envía al pipeline real del backend. */
+async function procesarEscaneo(archivo) {
+  if (enviando || escaneando) return;
+
+  const recibo = elegirRecibo(archivo.name);
+  const mensaje = mensajeDeRecibo(recibo, archivo.name);
+  const xml = xmlDeRecibo(recibo);
+  const factura = new File([xml], "recibo_escaneado.xml", { type: "text/xml" });
+
+  if (urlMiniatura) URL.revokeObjectURL(urlMiniatura);
+  urlMiniatura = URL.createObjectURL(archivo);
+
+  escaneando = true;
+  actualizarBotonEscaneo();
+  burbujaUsuario(mensaje, archivo);
+  escribir(pista, "Visión simulada: extrayendo datos del recibo y reconstruyéndolo como factura DIAN…");
+  bloquear(true);
+
+  try {
+    // Las etapas de OCR corren dentro de la Caja de Cristal mientras se envía la petición.
+    const peticion = (async () => {
+      await esperar(1800);
+      return pedirAnalisis(mensaje, factura, "gasto");
+    })();
+    const datos = await cajaDeCristal.ejecutar(peticion, ETAPAS_ESCANEO);
+    reciboEscaneado = { recibo, nombre: archivo.name, miniatura: urlMiniatura };
+    textoUltimaConsulta = mensaje;
+    renderRespuesta(datos);
+  } catch (error) {
+    burbujaError(
+      `No se pudo leer el recibo: ${error.message}`,
+      error.codigo ? `código: ${error.codigo}` : null,
+    );
+  } finally {
+    escaneando = false;
+    actualizarBotonEscaneo();
+    bloquear(false);
+    escribir(pista, PISTA_POR_DEFECTO);
+    if (inputEscaneo) inputEscaneo.value = "";
+  }
+}
+
+/* --------------------------- Adjunto (XML o voz) -------------------------- */
+
+function seleccionarAdjunto(archivo, tipo) {
+  adjunto = { archivo, tipo };
+  if (tipo === "xml") {
+    alternarClase(labelArchivo, "file--cargado", true);
+    escribir(textoArchivo, `${archivo.name} · ${bytesLegibles(archivo.size)}`);
+    escribir(pista, "La factura XML se adjuntará como campo 'archivo' en el FormData.");
+  } else {
+    alternarClase(labelArchivo, "file--cargado", false);
+    escribir(textoArchivo, "Subir factura XML");
+    escribir(pista, "Nota de voz lista: Whisper la transcribe y el texto entra al pipeline.");
+  }
+  if (botonLimpiar) botonLimpiar.hidden = false;
+  actualizarBotonGrabar();
+}
+
+function quitarAdjunto() {
+  adjunto = null;
+  if (inputArchivo) inputArchivo.value = "";
+  alternarClase(labelArchivo, "file--cargado", false);
+  escribir(textoArchivo, "Subir factura XML");
+  if (botonLimpiar) botonLimpiar.hidden = true;
+  escribir(pista, PISTA_POR_DEFECTO);
+  actualizarBotonGrabar();
+}
+
+function bloquear(estado) {
+  enviando = estado;
+  // Todos los nodos se comprueban: el composer puede cambiar sin avisar y el envío no
+  // debe abortarse por un control que ya no exista en el HTML.
+  if (botonEnviar) {
+    botonEnviar.disabled = estado;
+    botonEnviar.textContent = estado ? "← Analizando…" : "Enviar";
+  }
+  if (inputMensaje) inputMensaje.disabled = estado;
+  if (inputArchivo) inputArchivo.disabled = estado;
+  if (inputEscaneo) inputEscaneo.disabled = estado;
+  if (botonGrabar) botonGrabar.disabled = estado;
+  // Los chips de consulta rápida comparten el pipeline: no se pueden disparar en paralelo
+  // y se ocultan mientras corre la petición para no tapar la telemetría del pipeline.
+  if (sugerencias) {
+    sugerencias.hidden = estado;
+    sugerencias.querySelectorAll(".sugerencia").forEach((boton) => {
+      boton.disabled = estado;
+    });
+  }
+  // Manejo del controlador de aborto para cancelar la petición
+  if (estado) {
+    // Crear nuevo controlador de aborto cuando comienza el envío
+    controladorAbort = new AbortController();
+  } else {
+    // Cancelar la petición si hay una en curso
+    if (controladorAbort) {
+      controladorAbort.abort();
+      controladorAbort = null;
+    }
+  }
+}
+
+/* ------------------------ Grabación (MediaRecorder) ----------------------- */
+
+function soportaGrabacion() {
+  return Boolean(
+    navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === "function" &&
+      typeof window.MediaRecorder === "function",
+  );
+}
+
+function formatoGrabacion() {
+  if (!soportaGrabacion() || typeof MediaRecorder.isTypeSupported !== "function") return null;
+  return FORMATOS_GRABACION.find((formato) => MediaRecorder.isTypeSupported(formato.mime)) || null;
+}
+
+function marcoTemporal() {
+  return `nota_de_voz_${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
+}
+
+function actualizarBotonGrabar() {
+  if (!botonGrabar) return;
+  botonGrabar.classList.toggle("file--grabando", grabando);
+  // El rediseño tiene DOS botones de micrófono: el del composer (`#grabar`) y el que está
+  // junto a Enviar (`#grabar_send`). Ambos reflejan el mismo estado de grabación.
+  sincronizarBotonGrabarEnviar();
+
+  if (grabando) {
+    const segundos = Math.max(0, Math.floor((performance.now() - inicioGrabacion) / 1000));
+    const reloj = `${String(Math.floor(segundos / 60)).padStart(2, "0")}:${String(segundos % 60).padStart(2, "0")}`;
+    escribir(iconoGrabar, "⏹");
+    escribir(textoGrabar, `Detener · ${reloj}`);
+    botonGrabar.setAttribute("aria-pressed", "true");
+    botonGrabar.title = "Detener la grabación y adjuntar la nota de voz";
+    botonGrabar.classList.remove("file--cargado");
+    return;
+  }
+
+  botonGrabar.setAttribute("aria-pressed", "false");
+  if (adjunto && adjunto.tipo === "audio") {
+    escribir(iconoGrabar, "🎙️");
+    escribir(textoGrabar, `Nota de voz · ${bytesLegibles(adjunto.archivo.size)}`);
+    botonGrabar.classList.add("file--cargado");
+    botonGrabar.title = `Grabar de nuevo (actual: ${adjunto.archivo.name})`;
+    return;
+  }
+
+  botonGrabar.classList.remove("file--cargado");
+  escribir(iconoGrabar, "🎙️");
+  escribir(textoGrabar, "Grabar nota de voz");
+  botonGrabar.title = "Grabar una nota de voz y transcribirla con Whisper";
+}
+
+/** Refleja el estado de grabación en el botón de micrófono que vive junto a Enviar. */
+function sincronizarBotonGrabarEnviar() {
+  if (!botonGrabarEnviar) return;
+  botonGrabarEnviar.classList.toggle("file--grabando", grabando);
+  botonGrabarEnviar.setAttribute("aria-pressed", grabando ? "true" : "false");
+  escribir(iconoGrabarEnviar, grabando ? "⏹" : "🎙️");
+  escribir(
+    textoGrabarEnviar,
+    grabando
+      ? "Detener la grabación"
+      : adjunto && adjunto.tipo === "audio"
+        ? `Nota de voz · ${bytesLegibles(adjunto.archivo.size)}`
+        : "Grabar nota de voz",
+  );
+  botonGrabarEnviar.title = grabando
+    ? "Detener la grabación y adjuntar la nota de voz"
+    : "Grabar una nota de voz y transcribirla con Whisper";
+}
+
+function liberarMicrofono() {
+  if (flujoAudio) {
+    flujoAudio.getTracks().forEach((pistaAudio) => pistaAudio.stop());
+    flujoAudio = null;
+  }
+}
+
+async function iniciarGrabacion() {
+  if (enviando || grabando || solicitandoMicrofono) return;
+
+  if (!soportaGrabacion()) {
+    burbujaError(
+      "Tu navegador no soporta la grabación de audio (MediaRecorder).",
+      "Usa una versión reciente de Chrome, Edge, Firefox o Safari.",
+    );
+    return;
+  }
+
+  solicitandoMicrofono = true;
+  try {
+    let flujo;
+    try {
+      flujo = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      const motivo =
+        error && error.name === "NotAllowedError"
+          ? "Concede permiso de micrófono al navegador e inténtalo de nuevo."
+          : (error && error.message) || "No se pudo acceder al micrófono.";
+      burbujaError("No pude acceder al micrófono.", motivo);
+      return;
+    }
+
+    const formato = formatoGrabacion();
+    try {
+      flujoAudio = flujo;
+      trozosAudio = [];
+      grabadora = formato ? new MediaRecorder(flujo, { mimeType: formato.mime }) : new MediaRecorder(flujo);
+    } catch (error) {
+      liberarMicrofono();
+      burbujaError("No se pudo iniciar la grabación.", (error && error.message) || null);
+      return;
+    }
+
+    grabadora.addEventListener("dataavailable", (evento) => {
+      if (evento.data && evento.data.size > 0) trozosAudio.push(evento.data);
+    });
+    grabadora.addEventListener("stop", finalizarGrabacion);
+    grabadora.addEventListener("error", () => {
+      clearInterval(temporizadorGrabacion);
+      temporizadorGrabacion = null;
+      liberarMicrofono();
+      grabando = false;
+      actualizarBotonGrabar();
+      burbujaError("La grabación falló.", "Pulsa otra vez para reintentar.");
+    });
+
+    grabadora.start();
+    grabando = true;
+    inicioGrabacion = performance.now();
+    actualizarBotonGrabar();
+  escribir(pista, "🔴 Grabando… habla con claridad y pulsa 'Detener' al terminar.");
+
+    temporizadorGrabacion = setInterval(() => {
+      if (performance.now() - inicioGrabacion >= DURACION_MAX_GRABACION_MS) {
+        detenerGrabacion();
+        return;
+      }
+      actualizarBotonGrabar();
+    }, 200);
+  } finally {
+    solicitandoMicrofono = false;
+  }
+}
+
+function finalizarGrabacion() {
+  clearInterval(temporizadorGrabacion);
+  temporizadorGrabacion = null;
+
+  const tipoMime =
+    (grabadora && grabadora.mimeType) || (trozosAudio[0] && trozosAudio[0].type) || "audio/webm";
+  const blob = new Blob(trozosAudio, { type: tipoMime });
+  trozosAudio = [];
+
+  liberarMicrofono();
+  grabando = false;
+  grabadora = null;
+
+  if (!blob.size) {
+    actualizarBotonGrabar();
+    escribir(pista, PISTA_POR_DEFECTO);
+    burbujaError("La grabación quedó vacía.", "Intenta de nuevo y habla al menos un segundo.");
+    return;
+  }
+
+  const formato =
+    FORMATOS_GRABACION.find((candidato) => tipoMime.startsWith(candidato.mime.split(";")[0])) || null;
+  const nombre = `${marcoTemporal()}.${formato ? formato.extension : "webm"}`;
+  const archivo = new File([blob], nombre, { type: tipoMime });
+
+  if (!audioValido(archivo)) {
+    actualizarBotonGrabar();
+    escribir(pista, PISTA_POR_DEFECTO);
+    return;
+  }
+
+  seleccionarAdjunto(archivo, "audio");
+}
+
+function detenerGrabacion() {
+  if (grabadora && grabadora.state !== "inactive") {
+    try {
+      grabadora.stop();
+      return;
+    } catch (error) {
+      // Si stop() falla, liberamos el micrófono manualmente más abajo.
+    }
+  }
+  clearInterval(temporizadorGrabacion);
+  temporizadorGrabacion = null;
+  liberarMicrofono();
+  grabando = false;
+  actualizarBotonGrabar();
+}
+
+function alternarGrabacion() {
+  if (grabando) {
+    detenerGrabacion();
+    return;
+  }
+  iniciarGrabacion().catch((error) => {
+    clearInterval(temporizadorGrabacion);
+    temporizadorGrabacion = null;
+    liberarMicrofono();
+    grabando = false;
+    actualizarBotonGrabar();
+    burbujaError("No se pudo iniciar la grabación.", (error && error.message) || null);
+  });
+}
+
+async function pedirAnalisis(mensaje, archivo, rol = "ingreso") {
+  const cuerpo = new FormData();
+  if (archivo) cuerpo.append("archivo", archivo, archivo.name);
+  if (mensaje) cuerpo.append("mensaje", mensaje);
+  // Activa el régimen de exportación de servicios en el motor determinista.
+  cuerpo.append("exportacion", exportacion ? "true" : "false");
+  // "gasto" cuando el comprobante es una compra (recibo escaneado), no un ingreso propio.
+  cuerpo.append("rol", rol);
+
+  const respuesta = await fetch(API_URL, { method: "POST", body: cuerpo, headers: { Accept: "application/json" }, signal: controladorAbort?.signal });
+
+  let datos = null;
+  try {
+    datos = await respuesta.json();
+  } catch (error) {
+    throw new Error(`Respuesta no interpretable del servidor (HTTP ${respuesta.status}).`);
+  }
+
+  if (!respuesta.ok) {
+    // El backend responde Problem Details (RFC 7807) con "detail" y "codigo".
+    const error = new Error(datos.detail || "El servidor rechazó la solicitud.");
+    error.codigo = datos.codigo || `http_${respuesta.status}`;
+    throw error;
+  }
+  return datos;
+}
+
+async function enviarFormulario(evento) {
+  evento.preventDefault();
+  // Las etapas las fija el chip de turno (p. ej. audio simulado); se consumen una sola vez.
+  const etapasElegidas = etapasForzadas;
+  etapasForzadas = null;
+  if (enviando) {
+
+    // Cancelar petición en curso si existe
+
+    if (controladorAbort) {
+
+      controladorAbort.abort();
+
+    }
+
+    bloquear(false);
+
+    return;
+
+  }
+
+
+  // Si hay una grabación en curso, primero la detenemos: el adjunto queda listo para enviar.
+  if (grabando) {
+    detenerGrabacion();
+    escribir(pista, "Detuve la grabación y adjunté la nota de voz. Pulsa 'Enviar' para analizarla.");
+    return;
+  }
+
+  const mensaje = inputMensaje ? inputMensaje.value.trim() : "";
+  const archivo = adjunto ? adjunto.archivo : null;
+  if (!mensaje && !archivo) {
+    burbujaError("Escribe una consulta, adjunta una factura XML o graba una nota de voz.");
+    if (inputMensaje) inputMensaje.focus();
+    return;
+  }
+
+  burbujaUsuario(mensaje, archivo);
+  if (inputMensaje) inputMensaje.value = "";
+  textoUltimaConsulta = mensaje;
+  reciboEscaneado = null;
+  bloquear(true);
+
+  try {
+    const datos = await cajaDeCristal.ejecutar(
+      pedirAnalisis(mensaje, archivo),
+      etapasElegidas || etapasPara(archivo),
+    );
+    renderRespuesta(datos);
+  } catch (error) {
+    burbujaError(`No se pudo completar el análisis: ${error.message}`, error.codigo ? `código: ${error.codigo}` : null);
+  } finally {
+    bloquear(false);
+    if (inputMensaje) inputMensaje.focus();
+  }
+}
+
+/* ====================== Chips de consulta rápida ========================== */
+
+/** Descarga un asset publicado en /static y lo convierte en un File real del FormData. */
+async function archivoDesdeStatic({ ruta, nombre, tipo }) {
+  const respuesta = await fetch(ruta, { cache: "no-store" });
+  if (!respuesta.ok) {
+    throw new Error(`no encontré ${ruta} (HTTP ${respuesta.status})`);
+  }
+  const blob = await respuesta.blob();
+  return new File([blob], nombre, { type: tipo });
+}
+
+/** 💻 Inyecta la consulta con cifras y la envía igual que si se hubiera escrito. */
+function consultaRapidaTexto() {
+  quitarAdjunto();
+  if (inputMensaje) inputMensaje.value = CONSULTA_RAPIDA_TEXTO;
+  formulario.requestSubmit();
+}
+
+/** 🧾 Adjunta la factura DIAN de ejemplo (UBL 2.1) y la procesa sin teclear nada. */
+async function consultaRapidaXml() {
+  const archivo = await archivoDesdeStatic(XML_DEMO);
+  if (!archivoValido(archivo)) return;
+  if (inputMensaje) inputMensaje.value = "";
+  seleccionarAdjunto(archivo, "xml");
+  formulario.requestSubmit();
+}
+
+/** 🎙️ Pipeline de voz: con /static/nota_de_voz_demo.mp3 corre Whisper de verdad; si el
+ *  asset no existe, envía una transcripción de demostración y muestra las etapas de audio. */
+async function consultaRapidaAudio() {
+  let archivo = null;
+  try {
+    archivo = await archivoDesdeStatic(AUDIO_DEMO);
+  } catch (error) {
+    archivo = null; // Sin audio pregrabado: se usa la transcripción de demostración.
+  }
+  if (archivo && audioValido(archivo)) {
+    if (inputMensaje) inputMensaje.value = "";
+    seleccionarAdjunto(archivo, "audio");
+    formulario.requestSubmit();
+    return;
+  }
+  quitarAdjunto();
+  if (inputMensaje) inputMensaje.value = TRANSCRIPCION_DEMO;
+  etapasForzadas = ETAPAS_AUDIO;
+  escribir(pista, "🎙️ Nota de voz de demostración: se transcribe y se analiza sin escribir nada.");
+  formulario.requestSubmit();
+}
+
+const ACCIONES_RAPIDAS = {
+  texto: consultaRapidaTexto,
+  xml: consultaRapidaXml,
+  audio: consultaRapidaAudio,
+};
+
+/* ================================ Eventos ================================= */
+
+// Todos los listeners se registran sólo si el nodo existe: el composer se está
+// rediseñando y un id renombrado no debe tumbar el script al cargar.
+if (formulario) formulario.addEventListener("submit", enviarFormulario);
+
+// Los chips disparan el mismo pipeline del composer (sin duplicar reglas de envío).
+if (sugerencias) {
+  sugerencias.addEventListener("click", (evento) => {
+    const objetivo = evento.target;
+    const boton = objetivo && typeof objetivo.closest === "function"
+      ? objetivo.closest(".sugerencia")
+      : null;
+    if (!boton || boton.disabled) return;
+    const accion = ACCIONES_RAPIDAS[boton.dataset.accion];
+    if (!accion) return;
+    Promise.resolve(accion()).catch((error) => {
+      burbujaError(`No se pudo ejecutar la consulta rápida: ${error.message}`);
+    });
+  });
+}
+
+// Micrófonos: el del composer (#grabar) y el que vive junto a Enviar (#grabar_send).
+[botonGrabar, botonGrabarEnviar].forEach((boton) => {
+  if (boton) boton.addEventListener("click", alternarGrabacion);
+});
+
+if (!soportaGrabacion()) {
+  [botonGrabar, botonGrabarEnviar].forEach((boton) => {
+    if (!boton) return;
+    boton.disabled = true;
+    boton.title = "Tu navegador no soporta MediaRecorder";
+  });
+  escribir(textoGrabar, "Grabación no disponible");
+  escribir(textoGrabarEnviar, "Grabación no disponible");
+}
+
+if (inputMensaje) {
+  inputMensaje.addEventListener("keydown", (evento) => {
+    if (evento.key === "Enter") {
+      evento.preventDefault();
+      if (formulario) formulario.requestSubmit();
+    }
+  });
+}
+
+if (inputArchivo) {
+  inputArchivo.addEventListener("change", (evento) => {
+    const archivo = evento.target.files[0];
+    if (!archivo) return;
+    if (!archivoValido(archivo)) {
+      quitarAdjunto();
+      return;
+    }
+    seleccionarAdjunto(archivo, "xml");
+  });
+}
+
+if (botonLimpiar) botonLimpiar.addEventListener("click", quitarAdjunto);
+
+// Escáner de recibos físicos: se elige una imagen y la visión simulada la lee.
+if (inputEscaneo) {
+  inputEscaneo.addEventListener("change", (evento) => {
+    const archivo = evento.target.files[0];
+    if (!archivo) return;
+    if (!imagenValida(archivo)) {
+      inputEscaneo.value = "";
+      return;
+    }
+    procesarEscaneo(archivo);
+  });
+}
+
+// Switch superior: Modo Desarrollador / Exportación de servicios.
+if (botonExportador) {
+  botonExportador.addEventListener("click", alternarModoExportador);
+}
+
+// Arrastrar y soltar la factura XML, una nota de voz o la foto de un recibo.
+if (formulario) {
+  ["dragover", "drop"].forEach((tipo) => {
+    formulario.addEventListener(tipo, (evento) => {
+      evento.preventDefault();
+      if (tipo !== "drop") return;
+      const archivo = evento.dataTransfer && evento.dataTransfer.files[0];
+      if (!archivo) return;
+      if (esAudio(archivo.name)) {
+        if (audioValido(archivo)) seleccionarAdjunto(archivo, "audio");
+      } else if (esImagen(archivo.name)) {
+        if (imagenValida(archivo)) procesarEscaneo(archivo);
+      } else if (archivoValido(archivo)) {
+        seleccionarAdjunto(archivo, "xml");
+      }
+    });
+  });
+}
+
+// Al salir de la página liberamos el micrófono si quedó una grabación abierta.
+window.addEventListener("pagehide", () => {
+  liberarMicrofono();
+  if (grabadora && grabadora.state !== "inactive") {
+    try {
+      grabadora.stop();
+    } catch (error) {
+      /* sin acción: la página se está cerrando */
+    }
+  }
+});
+
+actualizarBotonGrabar();
+actualizarBotonEscaneo();
+actualizarModoExportador();
+
+async function verificarServicio() {
+  const contenedor = $("estado_servicio");
+  const texto = $("estado_texto");
+  /* Pinta el estado del motor sólo si la cabecera existe: la auditoría de salud no
+   * debe romper la carga de la página si el rediseño mueve esos nodos. */
+  const pintar = (estado, mensaje) => {
+    if (contenedor) {
+      contenedor.dataset.estado = estado;
+      contenedor.title = mensaje;
+    }
+    escribir(texto, mensaje);
+  };
+
+  try {
+    const respuesta = await fetch(SALUD_URL, { headers: { Accept: "application/json" } });
+    if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+    const datos = await respuesta.json();
+    pintar("ok", `Motor activo · v${datos.version}`);
+  } catch (error) {
+    pintar("error", "Backend no disponible");
+  }
+}
+
+verificarServicio();
+

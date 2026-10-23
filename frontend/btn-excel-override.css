@@ -1,0 +1,19 @@
+/* Estilo corporativo solicitado (Dark FinTech / cristal) — reemplaza .btn-excel */
+.btn-excel {
+  background: #FFEE99 !important;
+  color: #0D3A12 !important;
+  border-radius: 20px !important;
+  padding: 6px 14px !important;
+  font-weight: 600 !important;
+  font-size: 0.85rem !important;
+  border: none !important;
+  cursor: pointer !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  transition: all 0.2s ease !important;
+}
+.btn-excel:hover:not(:disabled) {
+  transform: translateY(-1px) !important;
+  box-shadow: 0 4px 12px rgba(255, 238, 153, 0.3) !important;
+}

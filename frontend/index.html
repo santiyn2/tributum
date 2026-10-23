@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0F1714" />
+  <title>Tributum · Motor Tributario</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
+  <link rel="stylesheet" href="/static/style.css?v=marca-3" />
+</head>
+<body>
+
+  <div class="app" id="root-wrapper">
+
+    <!-- ============================ Cabecera ============================ -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand__icon" aria-hidden="true"><i class="ph ph-scales"></i></span>
+        <div class="brand__texto">
+          <h1>Tributum</h1>
+          <p><span>Tu agente tributario</span><span>Colombia · COP · DIAN UBL 2.1</span></p>
+        </div>
+      </div>
+
+      <div class="topbar__controles">
+        <!-- Switch: Modo Desarrollador / Exportación de servicios -->
+        <button type="button" class="switch" id="modo_exportador" aria-pressed="false"
+                title="Activa el régimen de exportación de servicios: IVA exento y sin retención (Art. 481 ET lit. c)">
+          <span class="switch__track" aria-hidden="true"><span class="switch__knob"></span></span>
+          <span class="switch__label">
+            <strong>Exportador de servicios</strong>
+            <small>Exportación · Exento de IVA</small>
+          </span>
+        </button>
+
+        <span class="badge-trm" id="trm_badge" hidden>TRM: COP 4.050</span>
+
+        <div class="estado" id="estado_servicio" data-estado="cargando">
+          <span class="estado__punto" aria-hidden="true"></span>
+          <span id="estado_texto">Comprobando motor…</span>
+        </div>
+      </div>
+
+      <!-- Historial de la sesión → Declaración de Renta consolidada en Excel -->
+      <div class="topbar__excel">
+        <span class="topbar__excel-meta" id="historial_meta">Historial de la sesión · sin comprobantes</span>
+        <button type="button" class="exportar-excel" id="descargar_excel"
+                title="Analiza al menos un comprobante para descargar la Declaración de Renta">
+          <span class="exportar-excel__icono" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+              <polyline points="10 9 9 9 8 9"></polyline>
+            </svg>
+          </span>
+          <span class="exportar-excel__texto" id="excel_texto">Descargar Declaración Excel</span>
+          <span class="exportar-excel__contador" id="excel_contador" hidden>0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Contador de ahorro acumulado (aparece al primer ahorro) -->
+    <div class="ahorro" id="ahorro_acumulado" hidden aria-live="polite">
+      <span class="ahorro__icono" aria-hidden="true"><i class="ph ph-plant"></i></span>
+      <span>Tributum te ha ahorrado <strong id="ahorro_total">COP 0</strong> este año</span>
+      <span class="ahorro__meta" id="ahorro_meta"></span>
+      <button type="button" class="ahorro__reiniciar" id="ahorro_reiniciar" title="Reiniciar el contador" aria-label="Reiniciar el contador de ahorro"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i></button>
+    </div>
+
+    <!-- ============================== Chat =============================== -->
+    <main class="stream" id="historico" aria-live="polite">
+      <article class="bubble bubble--bot">
+        <p>Hola, soy Tributum, tu agente tributario para Colombia. Adjunta la factura electrónica de venta de la DIAN (UBL 2.1) o un XML genérico, <i class="ph ph-microphone" aria-hidden="true"></i> dictame una nota de voz contando lo que facturaste y en qué gastaste, o escríbeme una consulta. Te devuelvo el sustento del Estatuto Tributario, el cálculo en pesos colombianos y las alertas del comprobante.</p>
+      </article>
+    </main>
+
+    <!-- Telemetría fiscal en vivo (solo en pantallas anchas, aparece al calcular) -->
+    <aside class="panel__right" id="panel_derecho" hidden aria-live="polite" aria-label="Telemetría fiscal">
+      <div class="panel__right-section" id="retencion">
+        <div class="panel__right-label">Retención</div>
+        <div class="panel__right-value" id="retencion_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="ahorro">
+        <div class="panel__right-label">Ahorro por deducción</div>
+        <div class="panel__right-value" id="ahorro_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="neto">
+        <div class="panel__right-label">Neto a recibir</div>
+        <div class="panel__right-value" id="neto_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="panel_legal">
+        <div class="panel__right-label">Sustento legal</div>
+        <div class="panel__right-value" id="panel_legal_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="panel_alertas">
+        <div class="panel__right-label">Alertas</div>
+        <div class="panel__right-value" id="panel_alertas_valor">—</div>
+      </div>
+    </aside>
+
+    <!-- ===================== Caja de Cristal (pipeline) ================== -->
+    <section class="glass" id="estados" hidden aria-live="polite">
+      <header class="glass__head">
+        <span class="glass__title">Caja de Cristal</span>
+        <span class="glass__live"><i aria-hidden="true"></i>En vivo</span>
+        <span class="glass__meta" id="glass_meta"></span>
+      </header>
+      <ul class="glass__steps" id="glass_steps"></ul>
+      <ul class="glass__log" id="glass_log" aria-hidden="true"></ul>
+      <div class="glass__bar"><span id="glass_progress"></span></div>
+    </section>
+
+    <!-- ============================ Composer ============================= -->
+    <div class="composer__wrap" id="composer_wrap">
+
+      <!-- Consultas rápidas de demostración (solo con el chat vacío) -->
+      <div class="sugerencias" id="sugerencias-inicio" role="group" aria-label="Consultas rápidas de demostración">
+        <button type="button" class="sugerencia" data-accion="texto"
+                title="Envía una consulta con cifras en COP (ingreso y gasto) sin escribir nada">
+          <span class="sugerencia__icono" aria-hidden="true"><i class="ph ph-laptop"></i></span>
+          <span class="sugerencia__texto">Facturé <b>$8M</b> y compré equipos por <b>$2M</b></span>
+        </button>
+        <button type="button" class="sugerencia" data-accion="xml"
+                title="Adjunta la factura electrónica DIAN de ejemplo (UBL 2.1) y la analiza">
+          <span class="sugerencia__icono" aria-hidden="true"><i class="ph ph-file-text"></i></span>
+          <span class="sugerencia__texto">Cargar XML de ejemplo</span>
+        </button>
+        <button type="button" class="sugerencia" data-accion="audio"
+                title="Ejecuta el pipeline de nota de voz (Whisper) con una transcripción de demo">
+          <span class="sugerencia__icono" aria-hidden="true"><i class="ph ph-microphone"></i></span>
+          <span class="sugerencia__texto">Probar consulta de audio</span>
+        </button>
+      </div>
+
+      <form class="composer" id="formulario" enctype="multipart/form-data" novalidate autocomplete="off"
+            onsubmit="return false;">
+        <div class="composer__shell">
+
+          <!-- Izquierda: adjuntar XML, escanear recibo, grabar voz -->
+          <div class="composer__actions" role="group" aria-label="Acciones de adjunto">
+            <label class="file file--adjunto" id="archivo_label" for="archivo" title="Adjuntar una factura XML (máx. 2 MB), varias a la vez o un ZIP para armar tu tablero anual">
+              <input type="file" id="archivo" name="archivo" accept=".xml,.zip,application/xml,text/xml,application/zip,application/x-zip-compressed" multiple hidden />
+              <span class="file__icon" aria-hidden="true"><i class="ph ph-plus"></i></span>
+              <span class="file__texto" id="archivo_texto">Subir XML o ZIP</span>
+            </label>
+
+            <label class="file file--escanear" id="escanear_label" for="escaneo"
+                   title="Escanear recibo físico (foto .jpg/.png · máx. 8 MB)">
+              <input type="file" id="escaneo" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden />
+              <span class="file__icon" aria-hidden="true"><i class="ph ph-camera"></i></span>
+              <span class="sr-only" id="escanear_texto">Escanear Gasto Físico</span>
+            </label>
+
+            <button class="file file--grabar" id="grabar" type="button" aria-pressed="false"
+                    title="Grabar nota de voz (máx. 60 s)">
+              <span class="file__icon" id="grabar_icono" aria-hidden="true"><i class="ph ph-microphone"></i></span>
+              <span class="sr-only" id="grabar_texto">Grabar nota de voz</span>
+            </button>
+          </div>
+
+          <!-- Centro: consulta en texto -->
+          <input class="composer__input" id="mensaje" name="mensaje" type="text" maxlength="4000"
+                 placeholder="Escribe tu consulta… (ej. facturé 8 millones y compré equipos por 2 millones)"
+                 autocomplete="off" />
+
+          <!-- Derecha: enviar (el script cambia su texto; el icono lo pinta el CSS) -->
+          <button class="composer__send" id="enviar" type="submit" title="Enviar consulta" aria-label="Enviar consulta">Enviar</button>
+        </div>
+
+        <div class="hint">
+          <span id="pista">XML 2 MB · varios XML o ZIP → tablero anual · audio 25 MB · multipart/form-data a /api/consultar_agente</span>
+          <button type="button" class="hint__quitar" id="limpiar" hidden>Quitar adjunto</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Animación al arrastrar archivos sobre el chat -->
+    <div class="dropzone" id="dropzone" hidden aria-hidden="true">
+      <div class="dropzone__particulas" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="dropzone__marco">
+        <div class="dropzone__orbita"><span class="dropzone__icono" id="dropzone_icono"><i class="ph ph-tray-arrow-down"></i></span></div>
+        <p class="dropzone__titulo" id="dropzone_titulo">Suelta tu archivo aquí</p>
+        <p class="dropzone__sub" id="dropzone_sub">Factura XML · varias facturas · ZIP · nota de voz · foto de recibo</p>
+        <div class="dropzone__tipos"><span><i class="ph ph-file-text"></i> XML</span><span><i class="ph ph-file-zip"></i> ZIP</span><span><i class="ph ph-microphone"></i> Audio</span><span><i class="ph ph-camera"></i> Recibo</span></div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="/static/script.js?v=marca-3"></script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tributum - Agente Tributario</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+
+  <div class="panel" id="root-wrapper">
+    <!-- Orb backgrounds -->
+    <div class="orb orb--cian"></div>
+    <div class="orb orb--esmeralda"></div>
+
+    <main class="stream" id="historico" aria-live="polite">
+      <article class="bubble bubble--bot">
+        <p>Hola 👋 Soy Tributum, tu agente tributario para Colombia. Adjunta la factura electrónica de venta de la DIAN (UBL 2.1) o un XML genérico, 🎙️ dictame una nota de voz o escríbeme una consulta.</p>
+      </article>
+    </main>
+
+    <div class="panel__right" id="panel_derecho" hidden aria-live="polite">
+      <div class="panel__right-section" id="retencion">
+        <div class="panel__right-label">Retención</div>
+        <div class="panel__right-value" id="retencion_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="ahorro">
+        <div class="panel__right-label">Ahorro por deducción</div>
+        <div class="panel__right-value" id="ahorro_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="neto">
+        <div class="panel__right-label">Neto a recibir</div>
+        <div class="panel__right-value" id="neto_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="panel_legal">
+        <div class="panel__right-label">Sustento legal</div>
+        <div class="panel__right-value" id="panel_legal_valor">—</div>
+      </div>
+      <div class="panel__right-section" id="panel_alertas">
+        <div class="panel__right-label">Alertas</div>
+        <div class="panel__right-value" id="panel_alertas_valor">—</div>
+      </div>
+    </div>
+
+    <!-- Contenedor relativo para las sugerencias flotantes -->
+    <div class="composer__wrap" id="composer_wrap">
+      <!-- Sugerencias estilo Gemini: flotantes sobre la barra de entrada -->
+      <div class="sugerencias" id="sugerencias-inicio" role="group" aria-label="Consultas rápidas de demostración">
+        <button type="button" class="sugerencia" data-accion="texto"
+                title="Envía una consulta con cifras en COP (ingreso y gasto) sin escribir nada">
+          <span class="sugerencia__icono" aria-hidden="true">💻</span>
+          <span class="sugerencia__texto">Facturé <b>$8M</b> y compré equipos por <b>$2M</b></span>
+        </button>
+        <button type="button" class="sugerencia" data-accion="xml"
+                title="Adjunta la factura electrónica DIAN de ejemplo (UBL 2.1) y la analiza">
+          <span class="sugerencia__icono" aria-hidden="true">🧾</span>
+          <span class="sugerencia__texto">Cargar XML de ejemplo</span>
+        </button>
+        <button type="button" class="sugerencia" data-accion="audio"
+                title="Ejecuta el pipeline de nota de voz (Whisper) con una transcripción de demos">
+          <span class="sugerencia__icono" aria-hidden="true">🎙️</span>
+          <span class="sugerencia__texto">Probar consulta de audio</span>
+        </button>
+      </div>
+
+      <!-- Barra de entrada: una sola píldora anclada al fondo -->
+    <form class="composer" id="formulario" enctype="multipart/form-data" novalidate>
+      <!-- Preview de adjuntos: va ARRIBA del composer, no adentro de la fila de botones -->
+      <div class="composer__preview" id="preview-adjuntos" aria-live="polite">
+        <div class="composer__preview-list" id="preview-adjuntos-list">
+          <!-- Las tarjetas de archivo las inyecta script.js -->
+        </div>
+      </div>
+
+      <div class="composer__shell">
+        <!-- Izquierda: botones de ícono (+, cámara, micrófono) -->
+        <div class="composer__actions composer__actions--left" role="group" aria-label="Acciones de adjunto">
+          <label class="file file--adjunto" id="archivo_label" for="archivo">
+            <input type="file" id="archivo" name="archivo" accept=".xml,application/xml,text/xml" />
+            <span class="file__icon" aria-hidden="true">＋</span>
+          </label>
+          <label class="file file--escanear" id="escanear_label" for="escaneo"
+                 title="Escanear recibo físico (foto .jpg/.png · máx. 8 MB)">
+            <input type="file" id="escaneo" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden />
+            <span class="file__icon" aria-hidden="true">📷</span>
+          </label>
+          <button class="file file--grabar" id="grabar" type="button" aria-pressed="false"
+                  title="Grabar nota de voz (máx. 60 s)">
+            <span class="file__icon" id="grabar_icono" aria-hidden="true">🎙️</span>
+          </button>
+        </div>
+
+        <!-- Centro: input de texto expandible -->
+        <input class="composer__input" id="mensaje" name="mensaje" type="text" maxlength="4000"
+               placeholder="Escribe tu consulta… (ej. facturé 8 millones y compré equipos por 2 millones)"
+               autocomplete="off"/>
+
+        <!-- Derecha: botón enviar / cancelar -->
+        <div class="composer__actions composer__actions--right" role="group" aria-label="Enviar">
+          <button class="composer__send" id="enviar" type="submit" title="Enviar consulta">
+            <span class="composer__send-icon">↑</span>
+          </button>
+          <!-- Botón Cancelar (X): visible solo con .enviando en el form -->
+          <button class="composer__cancel" id="cancelar" type="button" title="Cancelar petición"
+                  aria-label="Cancelar petición">
+            <span class="composer__cancel-icon">✕</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Pista técnica inferior -->
+      <div class="hint">
+        <span id="pista">Límite 2 MB (XML) · 25 MB (audio) · imágenes .jpg/.png · se envía como multipart/form-data al endpoint /api/consultar_agente</span>
+      </div>
+    </form>
+    </div>
+  </div>
+
+  <script src="/static/script.js"></script>
+</body>
+</html>
