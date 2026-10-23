@@ -78,7 +78,8 @@ class CalendarioTests(unittest.TestCase):
         self.assertEqual(datos["retencion"], "2026-02-17")  # dígito 6 en febrero
         self.assertEqual(datos["iva"], "2026-03-17")  # dígito 6 en marzo
         self.assertEqual(datos["iva_retencion"], "2026-02-17")
-        self.assertEqual(datos["uvt"], 52_374.0)
+        self.assertEqual(datos["uvt"], 49_799.0)
+        self.assertEqual(datos["uvt_anio"], 2025)
         self.assertEqual(datos["sancion_estimada"], 1_000_000.0)
 
     def test_acepta_nit_con_digito_de_verificacion_y_post(self) -> None:
@@ -92,12 +93,12 @@ class CalendarioTests(unittest.TestCase):
         self.assertEqual(datos["digito_verificacion"], 7)
 
     def test_sancion_minima_de_diez_uvt(self) -> None:
-        # 5 % de 1.000.000 = 50.000 < 10 UVT (523.740): manda el mínimo.
+        # 5 % de 1.000.000 = 50.000 < 10 UVT (497.990): manda el mínimo.
         self.assertEqual(
-            sancion_estimada(1_000_000, 1, uvt=52_374.0), 523_740.0
+            sancion_estimada(1_000_000, 1, uvt=49_799.0), 497_990.0
         )
-        self.assertEqual(sancion_estimada(10_000_000, 2, uvt=52_374.0), 1_000_000.0)
-        self.assertEqual(sancion_estimada(10_000_000, 0, uvt=52_374.0), 0.0)
+        self.assertEqual(sancion_estimada(10_000_000, 2, uvt=49_799.0), 1_000_000.0)
+        self.assertEqual(sancion_estimada(10_000_000, 0, uvt=49_799.0), 0.0)
 
     def test_parametros_invalidos_responden_422(self) -> None:
         self.assertEqual(self._calendario(nit="123", anio=2026).status_code, 422)

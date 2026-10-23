@@ -55,8 +55,8 @@ const MAX_ZIP_BYTES = 25 * 1024 * 1024;
 const MAX_LOTE = 60;
 const CONCURRENCIA_LOTE = 3;
 
-/* UVT 2026 (Resolución DIAN 000238 de 2025) y sanción mínima (Art. 639 ET: 10 UVT). */
-const UVT_2026 = 52374;
+/* UVT 2025 (Resolución DIAN 000193 de 2024) y sanción mínima (Art. 639 ET: 10 UVT). */
+const UVT_2025 = 49799;
 const SANCION_MINIMA_UVT = 10;
 
 const TEXTO_ADJUNTAR = "Subir XML o ZIP";
@@ -3247,14 +3247,14 @@ function mesesDeRetraso(fechaIso, hoy) {
 
 /** Sanción por extemporaneidad: 5 % por mes o fracción (máx. 100 %), nunca menos de 10 UVT (Arts. 641 y 639 ET). */
 function estimarSancion(valorACargo, meses) {
-  const minima = SANCION_MINIMA_UVT * UVT_2026;
+  const minima = SANCION_MINIMA_UVT * UVT_2025;
   const porcentajeSancion = Math.min(100, 5 * meses);
   const calculada = valorACargo > 0 ? (valorACargo * porcentajeSancion) / 100 : 0;
   return { minima, porcentaje: porcentajeSancion, calculada, aplicada: Math.max(minima, calculada), meses };
 }
 
 function textoSancion(fila, valorACargo, hoy) {
-  const minima = SANCION_MINIMA_UVT * UVT_2026;
+  const minima = SANCION_MINIMA_UVT * UVT_2025;
   if (fila.estado.clave === "vencida") {
     const s = estimarSancion(valorACargo, mesesDeRetraso(fila.fecha, hoy));
     return valorACargo > 0
@@ -3296,7 +3296,7 @@ function bloqueCalendario({ nit = "", valor = 0 } = {}) {
     crear(
       "p",
       "cal__nota",
-      `Fechas del calendario DIAN 2026 (UVT ${formatoCop.format(UVT_2026)}). El valor a declarar se precarga con la retención ` +
+      `Fechas del calendario DIAN 2026 (UVT 2025: ${formatoCop.format(UVT_2025)}). El valor a declarar se precarga con la retención ` +
         "de esta consulta: edítalo con tu impuesto real. Verifica en dian.gov.co; no sustituye a tu contador.",
     ),
   );
@@ -3772,7 +3772,7 @@ function seccionCalendarioPdf(doc, nitTexto, valorACargo) {
     ]),
   );
   const vencida = filas.find((fila) => fila.estado.clave === "vencida");
-  const minima = SANCION_MINIMA_UVT * UVT_2026;
+  const minima = SANCION_MINIMA_UVT * UVT_2025;
   if (vencida) {
     doc.parrafo(textoSancion(vencida, valorACargo, hoy), { tam: 8.4, color: PDF_COLOR.rojo });
   } else {

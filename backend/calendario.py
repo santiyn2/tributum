@@ -17,7 +17,9 @@ Reglas implementadas:
 
 Fuentes:
 - Calendario tributario DIAN 2026: https://www.dian.gov.co/Calendarios/Calendario_Tributario_2026.pdf
-- Comunicado de Prensa DIAN 128 de 2025 (UVT 2026 = $52.374).
+- UVT 2025 = $49.799 (Resolución DIAN 000193 de 2024), la aplicable al año
+  gravable 2025 que se declara con el calendario 2026.
+- UVT 2026 = $52.374 (Comunicado de Prensa DIAN 128 de 2025), como referencia.
 """
 
 from __future__ import annotations
@@ -26,12 +28,19 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable
 
-# UVT oficial del año (la de 2026 la fija el comunicado DIAN 128 de 2025).
+# UVT oficial de cada año.
 UVT_POR_ANIO: dict[int, float] = {
+    2025: 49_799.0,
     2026: 52_374.0,
 }
 
-ANIOS_SOPORTADOS = tuple(sorted(UVT_POR_ANIO))
+# El calendario cargado es el de 2026, que corresponde al año gravable 2025:
+# la sanción se estima con la UVT de 2025.
+UVT_ANIO_APLICABLE = 2025
+UVT_APLICABLE = UVT_POR_ANIO[UVT_ANIO_APLICABLE]
+
+# Años con calendario cargado (no confundir con los años de UVT disponibles).
+ANIOS_SOPORTADOS = (2026,)
 
 # Renta de personas naturales 2026, publicada por la DIAN: 50 fechas para las 50
 # parejas de dos últimos dígitos del NIT (01-02, 03-04, …, 99-00).
@@ -229,7 +238,7 @@ def construir_calendario(
     meses: int = 0,
 ) -> dict[str, object]:
     """Arma la respuesta de ``/api/calendario`` con fechas y sanción estimada."""
-    if anio not in UVT_POR_ANIO:
+    if anio not in ANIOS_SOPORTADOS:
         raise CalendarioInvalido(
             f"Año no soportado: {anio}. Años disponibles: {', '.join(map(str, ANIOS_SOPORTADOS))}."
         )
@@ -258,12 +267,13 @@ def construir_calendario(
     ]
     proximo = min(candidatos, key=lambda item: item[0]) if candidatos else None
 
-    uvt = UVT_POR_ANIO[anio]
+    uvt = UVT_APLICABLE
     return {
         "nit": digitos,
         "digito_verificacion": digito_verificacion,
         "anio": anio,
         "uvt": uvt,
+        "uvt_anio": UVT_ANIO_APLICABLE,
         "desde": hoy.isoformat(),
         "renta": renta.isoformat(),
         "renta_criterio": "Personas naturales: dos últimos dígitos del NIT (sin DV)",

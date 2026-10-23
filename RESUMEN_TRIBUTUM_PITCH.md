@@ -57,7 +57,7 @@ El trabajador independiente y el desarrollador de software en Colombia viven una
 - **Dos tarifas que se confunden todo el tiempo:** **10 % por honorarios** (Art. 392 ET) y **11 % por servicios técnicos** (Art. 383 ET). “Desarrollo de software” cae en servicios técnicos; “consultoría profesional” puede caer en honorarios. Un error de clasificación cambia el neto.
 - **Gastos con causalidad:** el monitor, el hosting, el computador o el internet pueden deducir renta (Art. 107 ET); el spa, el viaje o el entretenimiento personal no. La diferencia entre un gasto defendible y uno rechazado es jurídica, no intuitiva.
 - **IVA y exportación:** quien factura al exterior puede aplicar IVA exento (Art. 481 ET lit. c) y no sufre retención colombiana, pero debe cumplir requisitos de RUT, contrato y certificación de uso exclusivo en el exterior.
-- **Calendario y sanciones:** la DIAN asigna fechas por terminación del NIT; llegar tarde cuesta **5 % mensual** con tope del **100 %** y mínimo de **10 UVT** (Arts. 639 y 641 ET). La UVT 2026 es **$52.374**.
+- **Calendario y sanciones:** la DIAN asigna fechas por terminación del NIT; llegar tarde cuesta **5 % mensual** con tope del **100 %** y mínimo de **10 UVT** (Arts. 639 y 641 ET). La UVT aplicable al año gravable 2025 es **$49.799** (la de 2026 es $52.374).
 - **Miedo y asimetría:** el freelancer no puede pagar un equipo fiscal; el contador cobra por hora; la DIAN habla en artículos. La ansiedad llena el vacío.
 
 **La tesis emocional:** el usuario no quiere “declarar”; quiere saber **cuánto le queda**, **qué puede hacer** y **qué riesgo corre**. El pitch debe vender claridad, no formularios.
@@ -89,7 +89,7 @@ Un LLM es un motor de probabilidad de texto, no un motor de reglas fiscales. Pue
 |---|---|---|---|
 | **Alucinación matemática** | Inventa una retención, mezcla 10 % y 11 %, redondea mal o cambia una base | El usuario declara mal y paga sanción | La matemática vive en Python con `Decimal`; el LLM solo extrae intención |
 | **Amnesia anual** | Cada chat empieza de cero; no recuerda las 14 facturas del año | El usuario repite datos y pierde la visión consolidada | Motor determinista + lote/ZIP + contador anual; el contexto vive en los datos, no en el chat |
-| **Desconocimiento local** | No conoce la UVT 2026, el calendario DIAN, la validación del NIT/CUFE ni el Art. 481 lit. c | Recomendaciones genéricas o de otro país | RAG curado sobre el Estatuto Tributario colombiano + reglas locales |
+| **Desconocimiento local** | No conoce la UVT 2025, el calendario DIAN, la validación del NIT/CUFE ni el Art. 481 lit. c | Recomendaciones genéricas o de otro país | RAG curado sobre el Estatuto Tributario colombiano + reglas locales |
 | **Sin trazabilidad** | No puede explicar de dónde salió una cifra | El contador no confía y el usuario no aprende | “¿Por qué este número?”: fórmula, artículo y fragmento RAG |
 | **Sin validación documental** | No verifica NIT (módulo 11), CUFE (96 hex) ni coherencia base + IVA = total | Un comprobante inválido pasa como bueno | Auditoría estructural determinista |
 | **Privacidad difusa** | La factura queda en el historial de un chat de terceros | Exposición de datos financieros | Sin base de datos; claves en entorno; diseño privacy-by-design |
@@ -203,7 +203,7 @@ La honestidad es parte del pitch. Un jurado confía más en un equipo que sabe l
 
 - **El escáner de recibos es una visión simulada en el cliente.** Elige un recibo del catálogo, reconstruye un UBL 2.1 y lo envía como gasto. Es perfecto para demostrar el flujo; **no es OCR real**. Roadmap: visión real con Gemini Vision + OCR.
 - **La TRM es una referencia fija del demo** (4.050 COP/USD en el frontend). No es una API de divisas; se actualiza a mano el día del pitch.
-- **El calendario cargado es 2026** (UVT $52.374). La arquitectura permite añadir años, pero el dato debe actualizarse.
+- **El calendario cargado es 2026** (UVT 2025 = $49.799). La arquitectura permite añadir años, pero el dato debe actualizarse.
 - **No hay persistencia de facturas.** Es una decisión de privacidad; el histórico vive en el navegador (ahorro) y en la sesión. Producción requiere consentimiento, cifrado, autenticación, rate limiting, CORS restringido y cumplimiento de la Ley 1581.
 - **No sustituye al contador.** Pre-llena, explica y alerta; la firma y la responsabilidad siguen siendo humanas.
 
@@ -381,7 +381,7 @@ Una franja muestra cuánto ha ahorrado el usuario en el año (`localStorage`, po
 - 4 formas de entrada + lote ZIP.
 - 0 base de datos: privacidad por diseño.
 - 50 comprobantes por lote; 2 MB por XML; 25 MB por audio; 8 MB por imagen.
-- UVT 2026: **$52.374**; puntaje 0–100.
+- UVT 2025: **$49.799**; puntaje 0–100.
 
 ### 3.14 Mapa “el jurado puede tocar”
 
@@ -635,7 +635,7 @@ Porque construimos el producto completo, no un mockup: parser tolerante, motor d
 | **UBL 2.1** | Estándar XML de factura electrónica de la DIAN | Es el dato de entrada real |
 | **CUFE** | Código Único de Factura Electrónica (96 hex) | Prueba de validez del comprobante |
 | **NIT** | Identificación tributaria; dígito de verificación módulo 11 | Validación estructural |
-| **UVT** | Unidad de Valor Tributario; 2026 = $52.374 | Base de sanciones y umbrales |
+| **UVT** | Unidad de Valor Tributario; 2025 = $49.799 | Base de sanciones y umbrales |
 | **Retención en la fuente** | Anticipo del impuesto que un agente descuenta | 10 % honorarios / 11 % servicios técnicos |
 | **Art. 107 ET** | Criterio de deducibilidad y causalidad | El spa no pasa; el monitor sí |
 | **Art. 481 ET lit. c** | IVA exento en exportación de servicios | El modo exportador |
